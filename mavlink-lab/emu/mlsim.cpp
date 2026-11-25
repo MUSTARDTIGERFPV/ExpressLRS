@@ -112,6 +112,7 @@ struct Mode
     uint32_t frameUs = 24000;  // whole frame (uplink + downlink)
     uint16_t maxPkt = 66;
     bool fixedSplit = false;
+    int upSlotPct = 50;        // fixed split: uplink slot share of the frame
     MlinkLora lora() const { return MlinkLora{MlinkChip::SX128x, (uint8_t)sf, bw, (uint8_t)cr, li, 12, true, false}; }
     double sens() const
     {
@@ -191,24 +192,24 @@ int main(int argc, char **argv)
     Channel ch;
     std::string capPath = "../captures/mp.bin", workload = "tel:30,cmd:20,param,mission", label;
     unsigned seed = 1;
-    uint32_t turnUs = 600, guardUs = 500;
+    uint32_t turnUs = 1000, guardUs = 700; // firmware frame mode: MLINK_TURN_US, MLINK_GUARD_US
     int upShare = 50, relShare = 60, nParams = 1436, missionItems = 100;
     bool delta = true;
     // adaptation
     double adDownDb = 3, adUpDb = 9, adLoss = 0.25; int adWin = 25, adHold = 40, adAnnounce = 4; double resyncS = 1.0;
     int startMode = 0;
+    bool planAnn = false;
     // FC pacing
     double fcParamBps = 13824; // ArduPilot: 30% of baud/10 at 460800 (GCS_Param.cpp); txspace never limits (FC drains at 46 kB/s)
     int fcFlow = 0;           // 1 = FC honours the air side's RADIO_STATUS-style backpressure (see flowModel)
-    uint32_t flowHi = 2048;
+    uint32_t flowHi = 16384;
     // ArduPilot reaction to RADIO_STATUS (GCS_Common.cpp handle_radio_status, GCS_Param.cpp queued_param_send):
     //  txbuf <20: slowdown +60 ms, 20-49: +20 ms (cap 2000); >95: -40 ms while >200; 91-95: -20 ms (floor 0)
     //  params/FTP only while txbuf > 33; streams x4 while params are queued.
-    double rsHz = 0;          // RADIO_STATUS rate from the air side (0 = none: FC never throttles)
-    int rsTarget = 0;         // txbuf policy: 0 = free% of the bulk queue vs flowHi; others reserved for the climb
+    int flowGateOn = 1; uint32_t flowLoOpt = 0;
     double apParamMult = 4;   // ArduPilot's x4 stream penalty while params are queued
     double apSlowdownMs = 0;
-    int apTxbuf = 100;
+    int apTxbuf = 100; double apLastRs = -100;
     for (int i = 1; i < argc; i++)
     {
         std::string a = argv[i];
@@ -224,6 +225,7 @@ int main(int argc, char **argv)
                 if (K == "sf") m.sf = atoi(v); else if (K == "bw") m.bw = atoi(v); else if (K == "cr") m.cr = atoi(v);
                 else if (K == "li") m.li = atoi(v); else if (K == "frame") m.frameUs = atoi(v); else if (K == "maxpkt") m.maxPkt = atoi(v);
                 else if (K == "split") m.fixedSplit = std::string(v) == "fixed";
+                else if (K == "upslot") m.upSlotPct = atoi(v);
             }
             ladder.push_back(m);
         }
@@ -242,6 +244,7 @@ int main(int argc, char **argv)
         else if (a == "--kfactor") ch.kFactor = atof(nx().c_str());
         else if (a == "--intf") { std::string s = nx(); sscanf(s.c_str(), "%lf:%lf", &ch.intfRate, &ch.intfUs); }
         else if (a == "--turn") turnUs = atoi(nx().c_str());
+        else if (a == "--guard") guardUs = atoi(nx().c_str());
         else if (a == "--upshare") upShare = atoi(nx().c_str());
         else if (a == "--relshare") relShare = atoi(nx().c_str());
         else if (a == "--delta") delta = atoi(nx().c_str());
@@ -249,11 +252,12 @@ int main(int argc, char **argv)
         else if (a == "--adapt") { std::string s = nx(); sscanf(s.c_str(), "%lf:%lf:%lf:%d:%d:%d", &adDownDb, &adUpDb, &adLoss, &adWin, &adHold, &adAnnounce); }
         else if (a == "--resync") resyncS = atof(nx().c_str());
         else if (a == "--start") startMode = atoi(nx().c_str());
+        else if (a == "--plan") planAnn = nx() == "ann";
         else if (a == "--fc-param-bps") fcParamBps = atof(nx().c_str());
         else if (a == "--fc-flow") fcFlow = atoi(nx().c_str());
         else if (a == "--flow-hi") flowHi = atoi(nx().c_str());
-        else if (a == "--rs-hz") rsHz = atof(nx().c_str());
-        else if (a == "--rs-policy") rsTarget = atoi(nx().c_str());
+        else if (a == "--flow") flowGateOn = atoi(nx().c_str());
+        else if (a == "--flow-lo") flowLoOpt = atoi(nx().c_str());
         else if (a == "--ap-param-mult") apParamMult = atof(nx().c_str());
         else { fprintf(stderr, "unknown option %s\n", a.c_str()); return 2; }
     }
@@ -273,14 +277,17 @@ int main(int argc, char **argv)
     static MlinkEndpoint ground(true), air(false);
     ground.setDelta(delta); air.setDelta(delta);
     ground.pol.relSharePct = air.pol.relSharePct = relShare;
+    air.pol.flowGate = flowGateOn; ground.pol.flowGate = false;
+    air.pol.flowHi = flowHi; air.pol.flowLo = flowLoOpt ? flowLoOpt : flowHi / 2;
     // guaranteed bodies: minimum over the ladder (a segment cut in one mode must be resendable in every mode)
     auto planCaps = [&](const Mode &m, uint32_t &budget, uint16_t &upMin, uint16_t &capShared, uint16_t &grantMin) {
         if (m.fixedSplit)
         {
-            budget = m.frameUs / 2 - turnUs - guardUs;
+            uint32_t upSlot = m.frameUs * m.upSlotPct / 100, dnSlot = m.frameUs - upSlot;
+            budget = upSlot - turnUs - guardUs;
             upMin = ground.headerLen() + 2;
             capShared = std::min<uint32_t>(m.maxPkt, mlinkMaxPayload(m.lora(), budget));
-            grantMin = capShared;
+            grantMin = std::min<uint32_t>(m.maxPkt, mlinkMaxPayload(m.lora(), dnSlot - turnUs - guardUs));
             return;
         }
         budget = m.frameUs - 2 * turnUs - guardUs;
@@ -356,6 +363,16 @@ int main(int argc, char **argv)
     // FC: handle frames arriving from the GCS (air egress)
     auto fcOnFrame = [&](const uint8_t *f, double t) {
         uint32_t id = fMsgid(f); const uint8_t *pl = fPl(f); int len = fLen(f);
+        if (id == 109)
+        { // ArduPilot handle_radio_status
+            uint8_t tx = len > 6 ? pl[6] : 0;
+            apTxbuf = tx; apLastRs = t;
+            if (tx < 20) { if (apSlowdownMs < 2000) apSlowdownMs += 60; }
+            else if (tx < 50) { if (apSlowdownMs < 2000) apSlowdownMs += 20; }
+            else if (tx > 95) { if (apSlowdownMs > 200) apSlowdownMs -= 40; }
+            else if (tx > 90) { apSlowdownMs = std::max(0.0, apSlowdownMs - 20); }
+            return;
+        }
         if (id == 21) { fcParamQueue.clear(); for (int i = 0; i < nParams; i++) fcParamQueue.push_back(i); fcParamNext = 0; }
         else if (id == 20) { int16_t ix = rd<int16_t>(pl, len, 0); if (ix >= 0 && ix < nParams) fcParamQueue.push_back(ix); if (fcParamNext < 0) fcParamNext = 0; }
         else if (id == 76)
@@ -428,10 +445,12 @@ int main(int argc, char **argv)
     std::vector<double> winMargin; std::vector<int> winOk; int holdLeft = 0; int pendSwitch = -1; uint32_t switchAt = 0; int annLeft = 0;
     bool airGotAnn = false; double resyncUntil = -1;
     uint8_t pkt[300];
+    uint16_t annUp = 0, annGrant = 0, airAnnGrant = 0, airGrantThis = 0; bool annValid = false, airHasAnn = false;
     double nextHb = 0;
     // flow control: air side tells the FC how full it is (models RADIO_STATUS txbuf); FC pauses bulk when high
-    auto fcCanSendBulk = [&]() { return (rsHz <= 0 || apTxbuf > 33) && (!fcFlow || air.relBacklog() < flowHi); };
-    double nextRs = 0;
+    (void)fcFlow;
+    auto fcCanSendBulk = [&]() { return (t - apLastRs > 5 || apTxbuf > 33) && (!fcFlow || air.relBacklog() < flowHi); }; // AP: stale report = no gate
+
 
     while (t < end)
     {
@@ -510,19 +529,8 @@ int main(int argc, char **argv)
             toAir(f, t);
             if (++capI >= cap.size()) { capI = 0; capBase += capLen; }
         }
-        // ---- air side -> FC: RADIO_STATUS (txbuf = free % of what the air side is willing to buffer)
-        if (rsHz > 0 && t >= nextRs)
-        {
-            nextRs = t + 1.0 / rsHz;
-            uint32_t bl = air.relBacklog();
-            int tx = bl >= flowHi ? 0 : (int)(100 - 100.0 * bl / flowHi);
-            if (rsTarget == 1) tx = bl > flowHi ? 25 : bl > flowHi / 2 ? 60 : 100; // gate-only: stop bulk, never slow streams much
-            apTxbuf = tx;
-            if (tx < 20) { if (apSlowdownMs < 2000) apSlowdownMs += 60; }
-            else if (tx < 50) { if (apSlowdownMs < 2000) apSlowdownMs += 20; }
-            else if (tx > 95) { if (apSlowdownMs > 200) apSlowdownMs -= 40; }
-            else if (tx > 90) { apSlowdownMs = std::max(0.0, apSlowdownMs - 20); }
-        }
+        // ---- air side -> FC: the endpoint's own flow gate (RADIO_STATUS frames, parsed by the FC model)
+        air.flowTick((uint32_t)(t * 1000));
         // ---- FC: paced bulk (params)
         fcParamCredit = std::min(fcParamCredit + fcParamBps * dt, 600.0);
         while (!fcParamQueue.empty() && fcParamCredit >= 37 && fcCanSendBulk())
@@ -542,7 +550,7 @@ int main(int argc, char **argv)
         uint32_t budget; uint16_t upMin, capShared, grantMin;
         planCaps(M, budget, upMin, capShared, grantMin);
         uint16_t upLen, grant;
-        if (M.fixedSplit) { upLen = capShared; grant = capShared; }
+        if (M.fixedSplit) { upLen = capShared; grant = grantMin; }
         else
         {
             uint32_t own = ground.backlogBytes(), peer = ground.peerBacklog;
@@ -556,7 +564,21 @@ int main(int argc, char **argv)
             grant = std::min<uint32_t>(std::min<uint32_t>(mlinkMaxPayload(M.lora(), budget > M.toa(upLen) ? budget - M.toa(upLen) : 0), 255), M.maxPkt);
         }
         bool inResync = t < resyncUntil;
-        uint16_t ul = ground.buildPacket(pkt, upLen, nowMs, (uint8_t)grant);
+        // plan=ann: the uplink of frame k announces the grant for frame k+1 and the ground obeys last frame's plan,
+        // so the air side knows its slot even when this frame's uplink is lost (timer-scheduled downlink in firmware).
+        // An air side that missed the announcement falls back to the smallest grant (latest, safest slot).
+        uint16_t sendGrant = grant;
+        if (planAnn && !M.fixedSplit)
+        {
+            uint16_t gDef = std::min<uint32_t>(std::min<uint32_t>(mlinkMaxPayload(M.lora(), budget > M.toa(M.maxPkt) ? budget - M.toa(M.maxPkt) : 0), 255), M.maxPkt);
+            if (gDef < air.headerLen() + 3) gDef = air.headerLen() + 3;
+            uint16_t thisUp = annUp ? annUp : M.maxPkt, thisGrant = annGrant ? annGrant : gDef;
+            if (!annValid) { thisUp = std::min<uint16_t>(thisUp, upLen); }
+            annUp = upLen; annGrant = grant; annValid = true;  // plan for the next frame, sent in this uplink
+            upLen = thisUp; sendGrant = grant; grant = thisGrant;
+            airGrantThis = airHasAnn ? airAnnGrant : gDef;
+        }
+        uint16_t ul = ground.buildPacket(pkt, upLen, nowMs, (uint8_t)sendGrant);
         // adaptation announcement rides in the uplink (modelled out of band: an extra byte's worth)
         bool upOk = false, downOk = false;
         double upMargin = 0, downMargin = 0;
@@ -565,11 +587,15 @@ int main(int argc, char **argv)
             auto r = ch.packet(chRng, t, false, M, M.toa(ul));
             upOk = r.first; upMargin = r.second;
         }
-        if (upOk)
+        if (upOk && annLeft > 0) airGotAnn = true;
+        if (upOk) air.onPacket(pkt, ul, nowMs);
+        // the air side transmits in its slot whether or not it heard this uplink when the slot is timer-scheduled
+        // (fixed split: as the current firmware; plan=ann: slot known from the previous frame)
+        const bool slotKnown = M.fixedSplit || planAnn;
+        if (planAnn && !M.fixedSplit) { airHasAnn = upOk; airAnnGrant = upOk ? air.lastGrant : 0; }
+        if (!inResync && airMode == cur && (upOk || slotKnown))
         {
-            if (annLeft > 0) airGotAnn = true;
-            air.onPacket(pkt, ul, nowMs);
-            uint16_t dl = air.buildPacket(pkt, air.lastGrant, nowMs);
+            uint16_t dl = air.buildPacket(pkt, planAnn && !M.fixedSplit ? airGrantThis : (M.fixedSplit ? grant : air.lastGrant), nowMs);
             auto r = ch.packet(chRng, t, true, M, M.toa(dl));
             downOk = r.first; downMargin = r.second;
             if (downOk) { ground.onPacket(pkt, dl, nowMs); S.lastDown = t; }

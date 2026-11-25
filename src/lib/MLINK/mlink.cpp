@@ -800,3 +800,35 @@ void MlinkEndpoint::onPacket(const uint8_t *pkt, uint16_t len, uint32_t now)
     }
     deliverRel();
 }
+
+// ---------------- flow gate toward the FC (air side) ----------------
+void MlinkEndpoint::flowTick(uint32_t now)
+{
+    if (ground || !pol.flowGate || (int32_t)(now - flowNext) < 0)
+        return;
+    const uint32_t bl = relTx.backlog();
+    if (bl > pol.flowHi)
+        flowClosed = true;
+    else if (bl < pol.flowLo)
+        flowClosed = false;
+    uint8_t txbuf;
+    if (flowClosed) { txbuf = 30; flowNext = now + 1000; }
+    else if (flowSlowMs) { txbuf = 93; flowNext = now + 100; }
+    else { txbuf = 100; flowNext = now + 1000; }
+    if (txbuf < 50) { if (flowSlowMs < 2000) flowSlowMs += 20; }
+    else if (txbuf > 90 && txbuf <= 95) flowSlowMs = flowSlowMs > 20 ? flowSlowMs - 20 : 0;
+    lastTxbuf = txbuf;
+    // RADIO_STATUS (109), sysid 51 / compid 68 like a SiK radio. Wire order: rxerrors u16, fixed u16, rssi, remrssi,
+    // txbuf, noise, remnoise
+    uint8_t f[12 + 9];
+    const uint8_t pl[9] = {0, 0, 0, 0, flowRssi, flowRemRssi, txbuf, 255, 255};
+    f[0] = 0xFD; f[1] = 9; f[2] = 0; f[3] = 0; f[4] = flowSeq++; f[5] = 51; f[6] = 68;
+    f[7] = 109; f[8] = 0; f[9] = 0;
+    memcpy(f + 10, pl, 9);
+    uint16_t c = MlinkMav::crc(f + 1, 9 + 9);
+    const uint8_t extra = 185;
+    c = MlinkMav::crc(&extra, 1, c);
+    f[19] = c & 0xFF; f[20] = c >> 8;
+    if (egress.free() >= sizeof(f))
+        egress.push(f, sizeof(f));
+}

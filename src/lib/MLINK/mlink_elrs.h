@@ -10,7 +10,13 @@ extern MlinkEndpoint *mlinkEp;   // ground on TX, air on RX; nullptr until Mlink
 
 void MlinkInit(bool isGround);
 // air parameters of the current rate, for per-length time on air (PFD normalisation)
-void MlinkSetAirParams(uint8_t sf, uint8_t crLi, uint8_t preamble, uint8_t maxLen);
+void MlinkSetAirParams(uint8_t sf, uint8_t crLi, uint8_t preamble, uint8_t maxLen, uint32_t frameUs, bool isGround);
+// frame mode: TX pads a SYNC to this length (and plans the next frame with the default grant)
+uint8_t MlinkSyncPadLen();
+// RX: PFD slack for a received uplink of rxLen bytes (tock lands just before the next uplink)
+int32_t MlinkPfdSlackUs(uint8_t rxLen);
+// RX: at the tick, after sending the downlink: grant + tick offset (us after the tock) of the next frame
+uint32_t MlinkRxNextTickOffsetUs();
 uint32_t MlinkToaUs(uint8_t len);
 uint8_t MlinkMaxLen();
 
@@ -29,5 +35,7 @@ uint8_t MlinkBuildUplink(uint8_t *pkt, const uint8_t *rcBlock);
 uint8_t MlinkBuildDownlink(uint8_t *pkt, const uint8_t *linkStats4);
 void MlinkOnPacket(const uint8_t *pkt, uint8_t len);
 uint32_t MlinkRelBacklog();
+// RX: flow gate toward the FC (queues RADIO_STATUS when due). rssi/remRssi as the stock RADIO_STATUS fills them
+void MlinkFlowTick(uint8_t rssi, uint8_t remRssi);
 
 #endif

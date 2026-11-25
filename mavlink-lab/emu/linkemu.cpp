@@ -294,15 +294,9 @@ int main(int argc, char **argv)
                 if (!lossDown.lose(rng)) { downOk++; ground.onPacket(pkt, dl, nowMs); }
             }
         }
-        // ---- flow control toward the autopilot
-        if (now >= nextRs)
-        {
-            nextRs += 200000;
-            uint32_t bl = air.relBacklog();
-            uint8_t txbuf = bl < 8192 ? 100 : bl < 20000 ? 75 : bl < 30000 ? 40 : 10;
-            uint16_t fl = radioStatus(buf, rsSeq++, 200, 200, txbuf);
-            send(sitl, buf, fl, MSG_NOSIGNAL);
-        }
+        // ---- flow control toward the autopilot: the endpoint's gate queues RADIO_STATUS into the air egress
+        air.flowTick((uint32_t)((now - t0) / 1000));
+        while ((m = air.egressRead(buf, sizeof(buf))) > 0) send(sitl, buf, m, MSG_NOSIGNAL);
         // ---- stats
         if (now >= nextStat)
         {

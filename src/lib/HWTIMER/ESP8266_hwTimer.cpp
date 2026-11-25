@@ -10,6 +10,7 @@ volatile bool hwTimer::isTick = false;
 volatile uint32_t hwTimer::HWtimerInterval = TimerIntervalUSDefault;
 volatile int32_t hwTimer::PhaseShift = 0;
 volatile int32_t hwTimer::FreqOffset = 0;
+volatile uint32_t hwTimer::TickOffsetNext = 0; // unused on ESP8266
 
 // Internal implementation specific variables
 static uint32_t NextTimeout;

@@ -526,7 +526,7 @@ void SetRFLinkRate(uint8_t index) // Set speed of RF link
     if (OtaIsMlink)
     {
         MlinkInit(true);
-        MlinkSetAirParams(ModParams->sf >> 4, ModParams->cr, ModParams->PreambleLen, ModParams->PayloadLength);
+        MlinkSetAirParams(ModParams->sf >> 4, ModParams->cr, ModParams->PreambleLen, ModParams->PayloadLength, ModParams->interval, true);
     }
 #endif
   DataUlSender.setMaxPackageIndex(ELRS_MSP_MAX_PACKAGES);
@@ -704,7 +704,7 @@ void ICACHE_RAM_ATTR SendRCdataToRF()
       // SYNC (standard OTA8 layout + CRC in the first 13 bytes), zero-padded to the max length
       memset(mlinkPkt, 0, sizeof(mlinkPkt));
       memcpy(mlinkPkt, &otaPkt, OTA8_PACKET_SIZE);
-      Radio.TxLen = MlinkMaxLen();
+      Radio.TxLen = MlinkSyncPadLen(); // fits this frame's uplink window
 #if defined(BENCH_STATS)
       benchTxStartUs = micros();
       benchTxLen = Radio.TxLen;
@@ -755,6 +755,26 @@ void ICACHE_RAM_ATTR timerCallback()
   {
     switchDiversityAntennas();
   }
+
+#if defined(MLINK)
+  if (OtaIsMlink)
+  {
+    // Frame mode: every timer interval is one frame = our uplink, then the RX's downlink on the same channel.
+    if (!InBindingMode)
+      OtaNonce++;
+    if (TelemetryRcvPhase == ttrpExpectingTelem && !LqTQly.currentIsSet())
+      DynamicPower_TelemetryUpdate(DYNPOWER_UPDATE_MISSED);
+    linkStats.downlink_Link_quality = LqTQly.getLQ();
+    LqTQly.inc();
+    // hop at the frame start (not after TX_DONE): the downlink of this frame must stay on the uplink's channel
+    if (!InBindingMode && ExpressLRS_currAirRate_Modparams->FHSShopInterval &&
+        (OtaNonce % ExpressLRS_currAirRate_Modparams->FHSShopInterval) == 0)
+      Radio.SetFrequencyReg(FHSSgetNextFreq(), SX12XX_Radio_All, false);
+    TelemetryRcvPhase = ttrpTransmitting;
+    SendRCdataToRF();
+    return;
+  }
+#endif
 
   // Nonce advances on every timer tick
   if (!InBindingMode)
@@ -927,6 +947,19 @@ void ICACHE_RAM_ATTR TXdoneISR()
   {
     return; // Already finished transmission and do not call HandleFHSS() a second time, which may hop the frequency!
   }
+#if defined(MLINK)
+  if (OtaIsMlink)
+  {
+    // frame mode: listen for the downlink for the rest of the frame, same channel (hop happens at the frame start)
+    if (connectionState != awaitingModelId)
+    {
+      Radio.RXnb();
+      TelemetryRcvPhase = ttrpExpectingTelem;
+    }
+    busyTransmitting = false;
+    return;
+  }
+#endif
 
   if (connectionState != awaitingModelId)
   {
