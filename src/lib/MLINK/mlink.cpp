@@ -270,6 +270,8 @@ uint16_t MlinkRelTx::fill(uint8_t *out, uint16_t max, uint32_t stamp, MlinkStats
         uint16_t n = bulk ? qLo.size() : q.size();
         if (n > maxSeg)
             n = maxSeg;
+        if (n > MLINK_SEG_MAX)
+            n = MLINK_SEG_MAX;
         if (n > max - w - 2)
             n = max - w - 2;
         s.used = true;
@@ -330,6 +332,8 @@ void MlinkRelTx::onAck(uint8_t cum, uint16_t bitmap, uint32_t covered)
 // ---------------- reliable receiver ----------------
 void MlinkRelRx::onSegment(uint8_t seq, bool bulk, const uint8_t *d, uint8_t len, MlinkStats &st)
 {
+    if (len > MLINK_SEG_MAX)
+        return; // malformed (a peer never cuts segments this long): ignore, the sender retransmits nothing useful
     uint8_t ahead = (uint8_t)(seq - next) % MLINK_SEQ_MOD;
     if (ahead >= MLINK_WINDOW)
     {
@@ -439,8 +443,10 @@ static bool zrleDecode(const uint8_t *in, uint16_t n, uint8_t *out, uint16_t out
 void MlinkStreams::put(uint32_t key, const uint8_t *rec, uint16_t len, uint32_t now, MlinkStats &st)
 {
     Ent *slot = nullptr, *freeE = nullptr, *oldIdle = nullptr, *oldPend = nullptr;
+    uint16_t used = 0;
     for (Ent &x : e)
     {
+        used += x.used;
         if (x.used && x.key == key)
         {
             slot = &x;
@@ -460,6 +466,10 @@ void MlinkStreams::put(uint32_t key, const uint8_t *rec, uint16_t len, uint32_t 
             oldPend = &x;
     }
     st.strIn++;
+    if (!e.n)
+        return; // no slot table (out of memory at start)
+    if (!slot && freeE && used + 1 > st.strSlotsHi)
+        st.strSlotsHi = used + 1;
     if (slot)
     {
         if (slot->pending)
@@ -489,6 +499,7 @@ void MlinkStreams::put(uint32_t key, const uint8_t *rec, uint16_t len, uint32_t 
     slot->pending = true;
     slot->key = key;
     slot->t = now; // age = time the newest copy waited before going on air
+    if (len > st.strRecHi) st.strRecHi = len;
     slot->len = (uint8_t)len;
     memcpy(slot->rec, rec, len);
 }
@@ -555,7 +566,7 @@ uint16_t MlinkStreams::fill(uint8_t *out, uint16_t max, uint32_t now, MlinkStats
         // the pending entry that has waited longest (weighted by importance) and still fits
         int best = -1;
         uint32_t bestScore = 0;
-        for (int i = 0; i < MLINK_STREAM_SLOTS; i++)
+        for (int i = 0; i < e.n; i++)
         {
             Ent &x = e[i];
             if (!x.used || !x.pending)
@@ -623,9 +634,9 @@ uint16_t MlinkStreamRx::onChunk(const uint8_t *c, uint16_t avail, uint8_t *recOu
     const uint8_t V = c[1];
     const bool isDelta = V & 0x80;
     const uint8_t ver = V & 15, back = (V >> 4) & 7;
-    if (slot >= MLINK_STREAM_SLOTS)
+    if (slot >= nSlots)
         return 0;
-    Ver *ring = v[slot];
+    Ver *ring = r[slot].v;
     if (!isDelta)
     {
         st.dbgFullRx++;
@@ -651,7 +662,7 @@ uint16_t MlinkStreamRx::onChunk(const uint8_t *c, uint16_t avail, uint8_t *recOu
             n.len = pl;
             memcpy(n.hdr, c + 2, hl);
             memcpy(n.data, c + 2 + hl, pl);
-            nextIns[slot] = 1;
+            r[slot].nextIns = 1;
         }
         return 2 + rl;
     }
@@ -693,14 +704,14 @@ uint16_t MlinkStreamRx::onChunk(const uint8_t *c, uint16_t avail, uint8_t *recOu
     memcpy(recOut + nv.hl, nv.data, pl);
     recLen = nv.hl + pl;
     // store, replacing a stale copy of the same version first, else the oldest
-    uint8_t at = nextIns[slot] % MLINK_DELTA_VERS;
+    uint8_t at = r[slot].nextIns % MLINK_DELTA_VERS;
     for (uint8_t i = 0; i < MLINK_DELTA_VERS; i++)
         if (ring[i].valid && ring[i].ver == ver)
             at = i;
     if (&ring[at] == base)
         at = (at + 1) % MLINK_DELTA_VERS; // never overwrite the base we just used
     ring[at] = nv;
-    nextIns[slot] = at + 1;
+    r[slot].nextIns = at + 1;
     return 4 + dlen;
 }
 
@@ -791,7 +802,9 @@ uint16_t MlinkEndpoint::buildPacket(uint8_t *pkt, uint16_t maxLen, uint32_t now,
     // retransmissions first, with the whole body: a missing segment holds up the peer's whole window
     if (pol.retxFirst)
         w += relTx.fill(b + w, body - w, stamp, st, true);
-    relTx.maxSeg = pol.segMax ? (pol.segMax > 4 ? pol.segMax - 2 : 2) : 250;
+    relTx.maxSeg = pol.segMax ? (pol.segMax > 4 ? pol.segMax - 2 : 2) : MLINK_SEG_MAX;
+    if (relTx.maxSeg > MLINK_SEG_MAX)
+        relTx.maxSeg = MLINK_SEG_MAX;
     bool relWaiting = relTx.backlog() > 0, strWaiting = streams.pendingBytes() > 0;
     uint16_t wRel = w, wStr = 0;
     if (relWaiting && strWaiting)
