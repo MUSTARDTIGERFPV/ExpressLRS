@@ -310,6 +310,46 @@ void ICACHE_RAM_ATTR getRFlinkInfo()
     #endif
 }
 
+#if defined(MLINK)
+static uint32_t mlinkBwHz(uint8_t bw)
+{
+    // SX1280 LoRa bandwidth codes
+    return bw == 0x0A ? 1625000 : bw == 0x18 ? 812500 : bw == 0x26 ? 406250 : 203125;
+}
+
+static bool isMlinkRate(uint8_t idx)
+{
+    const expresslrs_mod_settings_s *m = get_elrs_airRateConfig(idx);
+    return m && m->PayloadLength > 13 && RadioBandMod::isB2G4(m->radio_type) && !RadioBandMod::isFLRC(m->radio_type);
+}
+
+// tables for every MLINK rate (task context), then select this one
+static void mlinkPrepareAll(const expresslrs_mod_settings_s *ModParams)
+{
+    for (uint8_t i = 0; i < RATE_MAX; i++)
+        if (isMlinkRate(i))
+        {
+            const expresslrs_mod_settings_s *m = get_elrs_airRateConfig(i);
+            MlinkPrepareRate(i, m->sf >> 4, m->cr, m->PreambleLen, m->PayloadLength, m->interval, mlinkBwHz(m->bw));
+        }
+    MlinkSetAirParams(ModParams->index, ModParams->sf >> 4, ModParams->cr, ModParams->PreambleLen, ModParams->PayloadLength,
+                      ModParams->interval, mlinkBwHz(ModParams->bw));
+}
+
+// seamless switch: radio modulation + rate pointers, nothing else (FHSS, nonce, PFD, connection state survive)
+static void ICACHE_RAM_ATTR mlinkApplyRadioRate(uint8_t idx)
+{
+    expresslrs_mod_settings_s *const m = get_elrs_airRateConfig(idx);
+    Radio.ReconfigLoRaMlink(m->bw, m->sf, m->cr, m->PreambleLen, m->PayloadLength);
+    ExpressLRS_currAirRate_Modparams = m;
+    ExpressLRS_currAirRate_RFperfParams = get_elrs_RFperfParams(idx);
+    linkStats.rf_Mode = m->enum_rate;
+}
+#endif
+#if defined(MLINK)
+static volatile int16_t mlinkRadioSwitchPending = -1; // RX: rate to put the radio on at the next tock
+#endif
+
 void SetRFLinkRate(uint8_t index, bool bindMode) // Set speed of RF link
 {
     expresslrs_mod_settings_s *const ModParams = get_elrs_airRateConfig(index);
@@ -368,7 +408,7 @@ void SetRFLinkRate(uint8_t index, bool bindMode) // Set speed of RF link
     if (OtaIsMlink)
     {
         MlinkInit(false);
-        MlinkSetAirParams(ModParams->sf >> 4, ModParams->cr, ModParams->PreambleLen, ModParams->PayloadLength, ModParams->interval, false);
+        mlinkPrepareAll(ModParams);
     }
     // frame mode places the tick (downlink) per frame; other rates keep it mid-interval
     hwTimer::setNextTickOffset(OtaIsMlink ? MlinkRxNextTickOffsetUs() : 0);
@@ -701,8 +741,20 @@ static void ICACHE_RAM_ATTR MlinkSendDownlinkFromTick()
         SX12XX_Radio_Number_t r = isDualRadio() ? Radio.GetStrongestReceivingRadio() : SX12XX_Radio_1;
         if (config.GetForceTlmOff())
             r = SX12XX_Radio_NONE;
-        Radio.TxLen = mlen;
-        Radio.TXnb(mpkt, false, mpkt, r);
+        if (mlen)
+        {
+            Radio.TxLen = mlen;
+            Radio.TXnb(mpkt, false, mpkt, r);
+        }
+    }
+    // a rate switch announced for the next frame: from the next alarm on the frame has the new length, the tables are
+    // the new rate's, and the tock reconfigures the radio before the first new-rate uplink
+    const int16_t sw = MlinkSwitchDue(OtaNonce + 1);
+    if (sw >= 0)
+    {
+        hwTimer::setIntervalNoAlarm(get_elrs_airRateConfig((uint8_t)sw)->interval);
+        MlinkSelectRate((uint8_t)sw);
+        mlinkRadioSwitchPending = sw;
     }
     hwTimer::setNextTickOffset(MlinkRxNextTickOffsetUs());
 }
@@ -854,6 +906,16 @@ void ICACHE_RAM_ATTR HWtimerCallbackTock()
     sendImmediateRC();
 
     OtaNonce++;
+#if defined(MLINK)
+    if (mlinkRadioSwitchPending >= 0)
+    {
+        const uint8_t sw = (uint8_t)mlinkRadioSwitchPending;
+        mlinkRadioSwitchPending = -1;
+        mlinkApplyRadioRate(sw);
+        ExpressLRS_nextAirRateIndex = sw; // the loop must not treat this as a forced rate change
+        Radio.RXnb();
+    }
+#endif
     HandleFHSS();
     updateDiversity();
 #if defined(MLINK)
@@ -1789,7 +1851,12 @@ static void cycleRfMode(unsigned long now)
         DBGLN("%u", ExpressLRS_currAirRate_Modparams->interval);
 
         // Skip unsupported modes for hardware with only a single LR1121 or with a single RF path
-        while (!isSupportedRFRate(scanIndex % RATE_MAX))
+        // (MLINK: a MAVLink RX only scans the MLINK rates, so it finds a TX after a missed rate switch quickly)
+        while (!isSupportedRFRate(scanIndex % RATE_MAX)
+#if defined(MLINK)
+               || (config.GetSerialProtocol() == PROTOCOL_MAVLINK && !isMlinkRate(scanIndex % RATE_MAX))
+#endif
+               )
         {
             DBGLN("Skip %u", get_elrs_airRateConfig(scanIndex % RATE_MAX)->interval);
             scanIndex++;

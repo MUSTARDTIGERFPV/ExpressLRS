@@ -10,7 +10,15 @@ extern MlinkEndpoint *mlinkEp;   // ground on TX, air on RX; nullptr until Mlink
 
 void MlinkInit(bool isGround);
 // air parameters of the current rate, for per-length time on air (PFD normalisation)
-void MlinkSetAirParams(uint8_t sf, uint8_t crLi, uint8_t preamble, uint8_t maxLen, uint32_t frameUs, bool isGround);
+// tables for one MLINK rate (task context: float ToA); SetAirParams = prepare + select (rate setup)
+void MlinkPrepareRate(uint8_t rateIdx, uint8_t sf, uint8_t crLi, uint8_t preamble, uint8_t maxLen, uint32_t frameUs, uint32_t bwHz);
+void MlinkSetAirParams(uint8_t rateIdx, uint8_t sf, uint8_t crLi, uint8_t preamble, uint8_t maxLen, uint32_t frameUs, uint32_t bwHz);
+void MlinkSelectRate(uint8_t rateIdx); // ISR-safe: switch tables to a prepared rate
+uint32_t MlinkFrameUs();
+// rate switching: the TX schedules (loop context), both ends ask MlinkSwitchDue(nonce of the frame about to start)
+bool MlinkTxScheduleSwitch(uint8_t rateIdx, uint32_t nonceNow, uint8_t inFrames);
+int16_t MlinkSwitchDue(uint32_t nonce);
+int16_t MlinkPendingSwitch();
 // frame mode: TX pads a SYNC to this length (and plans the next frame with the default grant)
 uint8_t MlinkSyncPadLen();
 // RX: PFD slack for a received uplink of rxLen bytes (tock lands just before the next uplink)

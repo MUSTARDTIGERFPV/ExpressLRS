@@ -96,6 +96,11 @@ public:
      * Used by MLINK frame mode, where the tick sends the downlink at a per-frame offset.
      */
     static ICACHE_RAM_ATTR void inline setNextTickOffset(uint32_t us) { TickOffsetNext = us * TICKS_PER_US_RX; }
+    /**
+     * Change the interval from the NEXT alarm on, without touching the alarm already armed (ISR-safe; MLINK seamless
+     * rate switch: the current frame finishes at the old length).
+     */
+    static ICACHE_RAM_ATTR void inline setIntervalNoAlarm(uint32_t us) { HWtimerInterval = us * TICKS_PER_US_RX; }
 
     static volatile bool running;
     static volatile bool isTick;

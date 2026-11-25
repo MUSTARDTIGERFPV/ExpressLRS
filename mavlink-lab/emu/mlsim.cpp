@@ -196,13 +196,13 @@ int main(int argc, char **argv)
     int upShare = 50, relShare = 60, nParams = 1436, missionItems = 100;
     bool delta = true;
     // adaptation
-    double adDownDb = 3, adUpDb = 9, adLoss = 0.25; int adWin = 25, adHold = 40, adAnnounce = 4; double resyncS = 1.0;
+    double adDownDb = 3, adUpDb = 9, adLqDown = 75, adHoldMs = 3000, adLqUp = 85; int adAnnounce = 8; double resyncS = 1.0;
     int startMode = 0;
     bool planAnn = false;
     // FC pacing
     double fcParamBps = 13824; // ArduPilot: 30% of baud/10 at 460800 (GCS_Param.cpp); txspace never limits (FC drains at 46 kB/s)
     int fcFlow = 0;           // 1 = FC honours the air side's RADIO_STATUS-style backpressure (see flowModel)
-    uint32_t flowHi = 16384;
+    uint32_t flowHi = 45056;
     // ArduPilot reaction to RADIO_STATUS (GCS_Common.cpp handle_radio_status, GCS_Param.cpp queued_param_send):
     //  txbuf <20: slowdown +60 ms, 20-49: +20 ms (cap 2000); >95: -40 ms while >200; 91-95: -20 ms (floor 0)
     //  params/FTP only while txbuf > 33; streams x4 while params are queued.
@@ -249,7 +249,7 @@ int main(int argc, char **argv)
         else if (a == "--relshare") relShare = atoi(nx().c_str());
         else if (a == "--delta") delta = atoi(nx().c_str());
         else if (a == "--params") nParams = atoi(nx().c_str());
-        else if (a == "--adapt") { std::string s = nx(); sscanf(s.c_str(), "%lf:%lf:%lf:%d:%d:%d", &adDownDb, &adUpDb, &adLoss, &adWin, &adHold, &adAnnounce); }
+        else if (a == "--adapt") { std::string s = nx(); sscanf(s.c_str(), "%lf:%lf:%lf:%lf:%d:%lf", &adDownDb, &adUpDb, &adLqDown, &adHoldMs, &adAnnounce, &adLqUp); }
         else if (a == "--resync") resyncS = atof(nx().c_str());
         else if (a == "--start") startMode = atoi(nx().c_str());
         else if (a == "--plan") planAnn = nx() == "ann";
@@ -442,7 +442,8 @@ int main(int argc, char **argv)
     double t = 0, end = 1e9;
     uint32_t frame = 0;
     // adaptation state
-    std::vector<double> winMargin; std::vector<int> winOk; int holdLeft = 0; int pendSwitch = -1; uint32_t switchAt = 0; int annLeft = 0;
+    std::vector<char> lqUp, lqDn; double lastUpRssi = -60, lastDnRssi = -60, nextEval = 0, holdUntil = 0; int badCnt = 0, goodCnt = 0;
+    int pendSwitch = -1; int annLeft = 0;
     bool airGotAnn = false; double resyncUntil = -1;
     uint8_t pkt[300];
     uint16_t annUp = 0, annGrant = 0, airAnnGrant = 0, airGrantThis = 0; bool annValid = false, airHasAnn = false;
@@ -602,41 +603,44 @@ int main(int argc, char **argv)
         }
         if (t - S.lastDown > S.maxDownGap && t > 3) S.maxDownGap = t - S.lastDown;
         if (!upOk || !downOk) S.outage += 0; // reserved
-        // ---- link adaptation (ground). Estimates: downlink margin measured on decode; uplink margin reported by air
+        // ---- link adaptation, as the firmware's mlinkAutoRate(): every 100 ms, margin = min(last uplink RSSI, last
+        // downlink RSSI) - sensitivity(rate); LQ = min of both over the last 100 frames. Down: LQ < lqDown or margin <
+        // down, 3 evaluations in a row. Up: the faster rate would keep >= up dB margin and LQ >= 95, 20 evaluations
+        // in a row, not within hold ms of the last switch. A switch is announced for adAnnounce frames.
         if (ladder.size() > 1 && !inResync)
         {
-            double m = 99;
-            if (downOk) m = std::min(downMargin, upMargin);
-            winMargin.push_back(downOk ? m : -99); winOk.push_back(downOk ? 1 : 0);
-            if ((int)winMargin.size() > adWin) { winMargin.erase(winMargin.begin()); winOk.erase(winOk.begin()); }
-            if (holdLeft > 0) holdLeft--;
+            if (upOk) lastUpRssi = ch.rxPower(t, false) + (upMargin - (ch.rxPower(t, false) - M.sens())) ; // margin+sens = rssi incl. fade
+            if (downOk) lastDnRssi = ch.rxPower(t, true) + (downMargin - (ch.rxPower(t, true) - M.sens()));
+            lqUp.push_back(upOk); lqDn.push_back(downOk);
+            if (lqUp.size() > 100) { lqUp.erase(lqUp.begin()); lqDn.erase(lqDn.begin()); }
             if (annLeft > 0)
             {
                 annLeft--;
                 if (annLeft == 0)
                 { // switch time
-                    int from = cur; cur = pendSwitch; S.switches++;
+                    cur = pendSwitch; S.switches++;
                     if (airGotAnn) airMode = cur;
                     else { S.resyncs++; resyncUntil = t + resyncS; airMode = cur; } // air missed it: lost until it rescans
-                    (void)from;
-                    winMargin.clear(); winOk.clear(); holdLeft = adHold; airGotAnn = false;
+                    airGotAnn = false; holdUntil = t + adHoldMs / 1000.0; badCnt = goodCnt = 0;
                 }
             }
-            else if ((int)winOk.size() >= adWin && holdLeft == 0)
+            else if (t >= nextEval)
             {
-                int okN = 0; std::vector<double> ms;
-                for (size_t i = 0; i < winOk.size(); i++) { okN += winOk[i]; if (winOk[i]) ms.push_back(winMargin[i]); }
-                double loss = 1.0 - (double)okN / winOk.size();
-                double med = ms.empty() ? -99 : pct(ms, 0.3); // 30th percentile margin in this mode
-                int target = cur;
-                if ((loss > adLoss || med < adDownDb) && cur + 1 < (int)ladder.size()) target = cur + 1;
-                else if (cur > 0)
+                nextEval = t + 0.1;
+                int okU = 0, okD = 0; for (size_t i = 0; i < lqUp.size(); i++) { okU += lqUp[i]; okD += lqDn[i]; }
+                double lq = 100.0 * std::min(okU, okD) / std::max<size_t>(1, lqUp.size());
+                double rssi = std::min(lastUpRssi, lastDnRssi);
+                double margin = rssi - ladder[cur].sens();
+                int target = -1;
+                if ((lq < adLqDown || margin < adDownDb) && cur + 1 < (int)ladder.size())
+                { goodCnt = 0; if (++badCnt >= 3) target = cur + 1; }
+                else
                 {
-                    // would the faster mode still have margin? sensitivity difference
-                    double gain = ladder[cur - 1].sens() - ladder[cur].sens();
-                    if (loss < adLoss / 3 && med - gain > adUpDb) target = cur - 1;
+                    badCnt = 0;
+                    if (cur > 0 && lq >= adLqUp && rssi - ladder[cur - 1].sens() >= adUpDb && t >= holdUntil) { if (++goodCnt >= 20) target = cur - 1; }
+                    else goodCnt = 0;
                 }
-                if (target != cur) { pendSwitch = target; annLeft = adAnnounce; airGotAnn = false; }
+                if (target >= 0) { pendSwitch = target; annLeft = adAnnounce; airGotAnn = false; badCnt = goodCnt = 0; }
             }
         }
         else if (inResync && t + dt >= resyncUntil) { /* resync ends next frame */ }

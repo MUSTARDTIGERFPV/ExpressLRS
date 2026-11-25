@@ -456,6 +456,120 @@ uint8_t adjustSwitchModeForAirRate(OtaSwitchMode_e eSwitchMode, uint8_t packetSi
     return eSwitchMode;
 }
 
+#if defined(MLINK)
+static uint32_t mlinkBwHz(uint8_t bw)
+{
+    // SX1280 LoRa bandwidth codes
+    return bw == 0x0A ? 1625000 : bw == 0x18 ? 812500 : bw == 0x26 ? 406250 : 203125;
+}
+
+static bool isMlinkRate(uint8_t idx)
+{
+    const expresslrs_mod_settings_s *m = get_elrs_airRateConfig(idx);
+    return m && m->PayloadLength > 13 && RadioBandMod::isB2G4(m->radio_type) && !RadioBandMod::isFLRC(m->radio_type);
+}
+
+// tables for every MLINK rate (task context), then select this one
+static void mlinkPrepareAll(const expresslrs_mod_settings_s *ModParams)
+{
+    for (uint8_t i = 0; i < RATE_MAX; i++)
+        if (isMlinkRate(i))
+        {
+            const expresslrs_mod_settings_s *m = get_elrs_airRateConfig(i);
+            MlinkPrepareRate(i, m->sf >> 4, m->cr, m->PreambleLen, m->PayloadLength, m->interval, mlinkBwHz(m->bw));
+        }
+    MlinkSetAirParams(ModParams->index, ModParams->sf >> 4, ModParams->cr, ModParams->PreambleLen, ModParams->PayloadLength,
+                      ModParams->interval, mlinkBwHz(ModParams->bw));
+}
+
+// seamless switch: radio modulation + rate pointers, nothing else (FHSS, nonce, PFD, connection state survive)
+static void ICACHE_RAM_ATTR mlinkApplyRadioRate(uint8_t idx)
+{
+    expresslrs_mod_settings_s *const m = get_elrs_airRateConfig(idx);
+    Radio.ReconfigLoRaMlink(m->bw, m->sf, m->cr, m->PreambleLen, m->PayloadLength);
+    ExpressLRS_currAirRate_Modparams = m;
+    ExpressLRS_currAirRate_RFperfParams = get_elrs_RFperfParams(idx);
+    linkStats.rf_Mode = m->enum_rate;
+}
+#endif
+
+#if defined(MLINK)
+#ifndef MLINK_AR_DOWN_DB
+#define MLINK_AR_DOWN_DB 1   // step to a more robust rate below this RSSI margin over the current rate's sensitivity
+#endif
+#ifndef MLINK_AR_UP_DB
+#define MLINK_AR_UP_DB 9     // step to a faster rate when it would still have this much margin
+#endif
+#ifndef MLINK_AR_LQ_DOWN
+#define MLINK_AR_LQ_DOWN 75
+#endif
+#ifndef MLINK_AR_LQ_UP
+#define MLINK_AR_LQ_UP 70    // a faster rate is only tried from a link that is mostly getting through
+#endif
+#ifndef MLINK_AR_HOLD_MS
+#define MLINK_AR_HOLD_MS 3000
+#endif
+// MLINK link adaptation (TX, loop context): RSSI margin = min(up, down RSSI) - rate sensitivity. RSSI does not depend
+// on the rate, so it also predicts the margin a faster rate would have (SNR would not: it scales with bandwidth).
+static void mlinkAutoRate(uint32_t now)
+{
+  static uint32_t lastEval = 0, holdUntil = 0;
+  static uint8_t badCnt = 0, goodCnt = 0;
+  if (!OtaIsMlink || connectionState != connected || MlinkPendingSwitch() >= 0 || now - lastEval < 100)
+    return;
+  lastEval = now;
+  // the MLINK rates ordered fast (least sensitive) -> robust
+  uint8_t order[RATE_MAX], n = 0;
+  for (uint8_t i = 0; i < RATE_MAX; i++)
+    if (isMlinkRate(i))
+    {
+      uint8_t j = n++;
+      while (j > 0 && get_elrs_RFperfParams(order[j - 1])->RXsensitivity < get_elrs_RFperfParams(i)->RXsensitivity)
+      {
+        order[j] = order[j - 1];
+        j--;
+      }
+      order[j] = i;
+    }
+  int pos = -1;
+  for (uint8_t k = 0; k < n; k++)
+    if (order[k] == ExpressLRS_currAirRate_Modparams->index)
+      pos = k;
+  if (pos < 0)
+    return;
+  const int8_t dn = std::max((int8_t)linkStats.downlink_RSSI_1, (int8_t)linkStats.downlink_RSSI_2);
+  const int8_t up = std::max((int8_t)linkStats.uplink_RSSI_1, (int8_t)linkStats.uplink_RSSI_2);
+  const int rssi = std::min<int>(dn ? dn : -127, up ? up : -127);
+  const uint8_t lq = std::min(linkStats.downlink_Link_quality, linkStats.uplink_Link_quality);
+  const int margin = rssi - get_elrs_RFperfParams(order[pos])->RXsensitivity;
+  int target = -1;
+  if ((lq < MLINK_AR_LQ_DOWN || margin < MLINK_AR_DOWN_DB) && pos + 1 < n)
+  {
+    goodCnt = 0;
+    if (++badCnt >= 3)
+      target = order[pos + 1];
+  }
+  else
+  {
+    badCnt = 0;
+    if (pos > 0 && lq >= MLINK_AR_LQ_UP && rssi - get_elrs_RFperfParams(order[pos - 1])->RXsensitivity >= MLINK_AR_UP_DB &&
+        (int32_t)(now - holdUntil) >= 0)
+    {
+      if (++goodCnt >= 20)
+        target = order[pos - 1];
+    }
+    else
+      goodCnt = 0;
+  }
+  if (target >= 0 && MlinkTxScheduleSwitch((uint8_t)target, OtaNonce, 8))
+  {
+    holdUntil = now + MLINK_AR_HOLD_MS;
+    badCnt = goodCnt = 0;
+    DBGLN("mlink rate %u -> %u (rssi %d lq %u)", ExpressLRS_currAirRate_Modparams->index, target, rssi, lq);
+  }
+}
+#endif
+
 void SetRFLinkRate(uint8_t index) // Set speed of RF link
 {
   expresslrs_mod_settings_s *const ModParams = get_elrs_airRateConfig(index);
@@ -526,7 +640,7 @@ void SetRFLinkRate(uint8_t index) // Set speed of RF link
     if (OtaIsMlink)
     {
         MlinkInit(true);
-        MlinkSetAirParams(ModParams->sf >> 4, ModParams->cr, ModParams->PreambleLen, ModParams->PayloadLength, ModParams->interval, true);
+        mlinkPrepareAll(ModParams);
     }
 #endif
   DataUlSender.setMaxPackageIndex(ELRS_MSP_MAX_PACKAGES);
@@ -762,6 +876,16 @@ void ICACHE_RAM_ATTR timerCallback()
     // Frame mode: every timer interval is one frame = our uplink, then the RX's downlink on the same channel.
     if (!InBindingMode)
       OtaNonce++;
+    {
+      // seamless rate switch announced in the last uplinks: this frame is the first at the new rate
+      const int16_t sw = MlinkSwitchDue(OtaNonce);
+      if (sw >= 0)
+      {
+        mlinkApplyRadioRate((uint8_t)sw);
+        MlinkSelectRate((uint8_t)sw);
+        hwTimer::updateInterval(ExpressLRS_currAirRate_Modparams->interval); // the next frame starts at the new length
+      }
+    }
     if (TelemetryRcvPhase == ttrpExpectingTelem && !LqTQly.currentIsSet())
       DynamicPower_TelemetryUpdate(DYNPOWER_UPDATE_MISSED);
     linkStats.downlink_Link_quality = LqTQly.getLQ();
@@ -1641,6 +1765,22 @@ void loop()
   if (connectionState < MODE_STATES)
   {
     UpdateConnectDisconnectStatus();
+#if defined(MLINK) && !defined(MLINK_SWITCH_TEST)
+    mlinkAutoRate(millis());
+#endif
+#if defined(MLINK) && defined(MLINK_SWITCH_TEST)
+    {
+      // bench: flip between two MLINK rates every 10 s to exercise the seamless switch
+      static uint32_t lastSwitchTest = 0;
+      if (OtaIsMlink && connectionState == connected && millis() - lastSwitchTest > 10000 && MlinkPendingSwitch() < 0)
+      {
+        lastSwitchTest = millis();
+        const uint8_t a = MLINK_SWITCH_TEST, b = MLINK_SWITCH_TEST_B;
+        const uint8_t to = ExpressLRS_currAirRate_Modparams->index == a ? b : a;
+        MlinkTxScheduleSwitch(to, OtaNonce, 8);
+      }
+    }
+#endif
   }
 
   // Update UI devices
