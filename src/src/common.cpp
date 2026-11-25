@@ -40,8 +40,9 @@ expresslrs_mod_settings_s ExpressLRS_AirRateConfig[RATE_MAX] = {
     {8, RadioBandMod::Combined::LORA_2G4, RATE_LORA_2G4_100HZ_8CH,  SX1280_LORA_BW_0800,         SX1280_LORA_SF7,  SX1280_LORA_CR_LI_4_8, 12, TLM_RATIO_1_32,  4, 10000, OTA8_PACKET_SIZE, 1},
     {9, RadioBandMod::Combined::LORA_2G4, RATE_LORA_2G4_50HZ,       SX1280_LORA_BW_0800,         SX1280_LORA_SF8,  SX1280_LORA_CR_LI_4_8, 12, TLM_RATIO_1_16,  2, 20000, OTA4_PACKET_SIZE, 1}
 #if defined(MLINK)
-    // MLINK: PayloadLength is the max explicit-header length; TLM ratio is forced 1:2 in MAVLink mode
-   ,{10, RadioBandMod::Combined::LORA_2G4, RATE_MLINK_2G4_SF6,     SX1280_LORA_BW_0800,         SX1280_LORA_SF6,  SX1280_LORA_CR_4_5,    12, TLM_RATIO_1_2,   4, 12000, 66, 1}
+    // MLINK frame mode: interval = one frame (uplink + downlink, split per frame by the announced grant);
+    // PayloadLength = max explicit-header length. The TLM ratio field is ignored by the frame-mode paths.
+   ,{10, RadioBandMod::Combined::LORA_2G4, RATE_MLINK_2G4_SF6,     SX1280_LORA_BW_0800,         SX1280_LORA_SF6,  SX1280_LORA_CR_4_5,    12, TLM_RATIO_1_2,   4, 30000, 96, 1}
    ,{11, RadioBandMod::Combined::LORA_2G4, RATE_MLINK_2G4_SF7,     SX1280_LORA_BW_0800,         SX1280_LORA_SF7,  SX1280_LORA_CR_LI_4_5, 12, TLM_RATIO_1_2,   2, 20000, 66, 1}
    ,{12, RadioBandMod::Combined::LORA_2G4, RATE_MLINK_2G4_SF7_LI8, SX1280_LORA_BW_0800,         SX1280_LORA_SF7,  SX1280_LORA_CR_LI_4_8, 12, TLM_RATIO_1_2,   2, 30000, 66, 1}
 #endif

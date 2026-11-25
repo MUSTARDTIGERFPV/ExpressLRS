@@ -368,8 +368,10 @@ void SetRFLinkRate(uint8_t index, bool bindMode) // Set speed of RF link
     if (OtaIsMlink)
     {
         MlinkInit(false);
-        MlinkSetAirParams(ModParams->sf >> 4, ModParams->cr, ModParams->PreambleLen, ModParams->PayloadLength);
+        MlinkSetAirParams(ModParams->sf >> 4, ModParams->cr, ModParams->PreambleLen, ModParams->PayloadLength, ModParams->interval, false);
     }
+    // frame mode places the tick (downlink) per frame; other rates keep it mid-interval
+    hwTimer::setNextTickOffset(OtaIsMlink ? MlinkRxNextTickOffsetUs() : 0);
 #endif
     DataUlReceiver.setMaxPackageIndex(ELRS_MSP_MAX_PACKAGES);
     DataDlSender.setMaxPackageIndex(OtaIsFullRes ? ELRS8_DATA_DL_MAX_PACKAGES : ELRS4_DATA_DL_MAX_PACKAGES);
@@ -685,8 +687,41 @@ void ICACHE_RAM_ATTR updatePhaseLock()
     PFDloop.reset();
 }
 
+#if defined(MLINK)
+static void ICACHE_RAM_ATTR MlinkSendDownlinkFromTick()
+{
+    // only once connected: while tentative the timer is not phase-locked yet, and a downlink sent from a misplaced
+    // tick lands on top of the next uplink, which then starves the PFD of the packets it needs to lock
+    if (connectionState == connected && teamraceHasModelMatch)
+    {
+        WORD_ALIGNED_ATTR uint8_t mpkt[RXBuffSize];
+        OTA_LinkStats_s ls;
+        LinkStatsToOta(&ls);
+        const uint8_t mlen = MlinkBuildDownlink(mpkt, (uint8_t *)&ls);
+        SX12XX_Radio_Number_t r = isDualRadio() ? Radio.GetStrongestReceivingRadio() : SX12XX_Radio_1;
+        if (config.GetForceTlmOff())
+            r = SX12XX_Radio_NONE;
+        Radio.TxLen = mlen;
+        Radio.TXnb(mpkt, false, mpkt, r);
+    }
+    hwTimer::setNextTickOffset(MlinkRxNextTickOffsetUs());
+}
+#endif
+
 void ICACHE_RAM_ATTR HWtimerCallbackTick() // this is 180 out of phase with the other callback, occurs mid-packet reception
 {
+#if defined(MLINK)
+    if (OtaIsMlink)
+    {
+        // frame mode: every frame has an uplink (counted here) and a downlink (sent here)
+        uplinkLQ = LQCalc.getLQ();
+        linkStats.uplink_Link_quality = uplinkLQ;
+        LQCalc.inc();
+        alreadyTLMresp = false;
+        MlinkSendDownlinkFromTick();
+        return;
+    }
+#endif
     if (ExpressLRS_currAirRate_Modparams->numOfSends == 1)
     {
         // Save the LQ value before the inc() reduces it by 1
@@ -821,7 +856,12 @@ void ICACHE_RAM_ATTR HWtimerCallbackTock()
     OtaNonce++;
     HandleFHSS();
     updateDiversity();
+#if defined(MLINK)
+    // frame mode: the downlink goes out from the tick, after this frame's uplink
+    bool tlmSent = OtaIsMlink ? false : HandleSendDataDl();
+#else
     bool tlmSent = HandleSendDataDl();
+#endif
     updatePhaseLock();
 
     #if defined(DEBUG_RX_SCOREBOARD)
@@ -1181,9 +1221,9 @@ bool ICACHE_RAM_ATTR ProcessRFPacket(SX12xxDriverCommon::rx_status const status)
     // schedule TOCK to be PACKET_TO_TOCK_SLACK (us) after RX packet reception.
     int32_t slack = std::max(ExpressLRS_currAirRate_Modparams->interval - 2 * ExpressLRS_currAirRate_RFperfParams->TOA, (int32_t)PACKET_TO_TOCK_SLACK);
 #if defined(MLINK)
-    // variable-length packets end at different times: normalise to a max-length packet so the PFD sees the slot start
+    // frame mode: the tock lands just before the next uplink (after our own downlink), from this uplink's start
     if (OtaIsMlink)
-        slack += (int32_t)MlinkToaUs(MlinkMaxLen()) - (int32_t)MlinkToaUs(Radio.RXdataLength);
+        slack = MlinkPfdSlackUs(Radio.RXdataLength);
 #endif
     PFDloop.extEvent(beginProcessing + slack);
 #if defined(BENCH_STATS) && defined(MLINK)

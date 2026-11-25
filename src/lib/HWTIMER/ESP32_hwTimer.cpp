@@ -11,6 +11,8 @@ volatile bool hwTimer::isTick = false;
 volatile uint32_t hwTimer::HWtimerInterval = TimerIntervalUSDefault;
 volatile int32_t hwTimer::PhaseShift = 0;
 volatile int32_t hwTimer::FreqOffset = 0;
+volatile uint32_t hwTimer::TickOffsetNext = 0;
+static uint32_t tickOffsetCur = 0; // ticks from this frame's tock to its tick; 0 = half interval
 
 // Internal implementation specific variables
 static hw_timer_t *timer = NULL;
@@ -98,16 +100,19 @@ void ICACHE_RAM_ATTR hwTimer::callback(void)
 #if defined(TARGET_TX)
         callbackTock();
 #else
-        uint32_t NextInterval = (HWtimerInterval >> 1) + FreqOffset;
         if (hwTimer::isTick)
         {
-            timerAlarmWrite(timer, NextInterval, true);
+            // tick -> next tock: the rest of the interval
+            uint32_t toTock = tickOffsetCur ? (HWtimerInterval - tickOffsetCur) : (HWtimerInterval >> 1);
+            timerAlarmWrite(timer, toTock + FreqOffset, true);
             hwTimer::callbackTick();
         }
         else
         {
-            NextInterval += PhaseShift;
-            timerAlarmWrite(timer, NextInterval, true);
+            // tock -> tick: mid-interval, or where the frame plan put it
+            tickOffsetCur = (TickOffsetNext && TickOffsetNext < HWtimerInterval) ? TickOffsetNext : 0;
+            uint32_t toTick = tickOffsetCur ? tickOffsetCur : (HWtimerInterval >> 1);
+            timerAlarmWrite(timer, toTick + FreqOffset + PhaseShift, true);
             PhaseShift = 0;
             hwTimer::callbackTock();
         }

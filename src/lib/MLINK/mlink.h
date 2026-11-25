@@ -246,6 +246,12 @@ struct MlinkPolicy
     // packet. 0 = no limit (fixed-size packets).
     uint16_t segMax = 0;
     bool retxFirst = true;  // retransmissions get the whole body before anything else
+    // Air side -> FC flow gate (ArduPilot RADIO_STATUS semantics, GCS_Common.cpp handle_radio_status): params/FTP
+    // only flow while the last txbuf > 33; each report <50 adds 20-60 ms to every stream interval, 91-95 removes 20.
+    // Gate closes above flowHi bulk bytes and reopens below flowLo; while closed report 30 once a second, then
+    // report 93 at 10 Hz until the slowdown we caused is unwound, else 100 once a second.
+    bool flowGate = true;
+    uint32_t flowHi = 16384, flowLo = 8192;
     bool drainHeld = true;  // re-drain held in-order segments after the consumer frees ring space
 };
 
@@ -273,9 +279,14 @@ public:
     uint8_t extHdr;           // caller-owned leading bytes of OUR packets: ground 11 (OTA8 RC block), air 5 (type + OTA_LinkStats)
     uint8_t peerExtHdr;       // ... and of the packets we receive
     uint16_t headerLen() const { return (uint16_t)(extHdr + 4); }
+    bool isGround() const { return ground; }
     MlinkPolicy pol;
     MlinkStats st{};
     void setDelta(bool on) { streams.deltaEnabled = on; }
+    // air side: call often (every packet is fine); may queue a RADIO_STATUS toward the FC
+    void flowTick(uint32_t nowMs);
+    uint8_t flowRssi = 255, flowRemRssi = 255; // filled by the glue if it has them (255 = unknown)
+    uint8_t lastTxbuf = 100;
 
 private:
     void deliverRel();
@@ -288,6 +299,10 @@ private:
     MlinkStreams streams;
     MlinkStreamRx streamRx;
     bool rxSinceTx = false;
+    bool flowClosed = false;
+    uint16_t flowSlowMs = 0;   // our estimate of the FC's stream_slowdown_ms that our reports caused
+    uint32_t flowNext = 0;
+    uint8_t flowSeq = 0;
     uint32_t shareRel = 0, shareStr = 0; // decayed bytes sent per class (x16), for the long-run reliable/stream split
     // scratch for the receive path (runs in the radio ISR on ESP32: keep it off the small ISR stack; calls are serialised)
     uint8_t scrA[300], scrB[300];

@@ -91,6 +91,12 @@ public:
      */
     static void phaseShift(int32_t newPhaseShift);
 
+    /**
+     * RX only (ESP32): place the tick (time from tock to tick) of the NEXT frame, in us. 0 = mid-interval (default).
+     * Used by MLINK frame mode, where the tick sends the downlink at a per-frame offset.
+     */
+    static ICACHE_RAM_ATTR void inline setNextTickOffset(uint32_t us) { TickOffsetNext = us * TICKS_PER_US_RX; }
+
     static volatile bool running;
     static volatile bool isTick;
 
@@ -103,4 +109,11 @@ private:
     static volatile uint32_t HWtimerInterval;
     static volatile int32_t PhaseShift;
     static volatile int32_t FreqOffset;
+    static volatile uint32_t TickOffsetNext;
+    static constexpr uint32_t TICKS_PER_US_RX =
+#if defined(PLATFORM_ESP32) && defined(TARGET_RX)
+        5;
+#else
+        1;
+#endif
 };

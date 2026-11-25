@@ -96,19 +96,25 @@ void SerialMavlink::sendQueuedData(uint32_t maxBytesToSend)
 
     // Send radio messages at 100Hz
     const uint32_t now = millis();
+#if defined(MLINK)
+    if (OtaIsMlink)
+    {
+        // MLINK: the endpoint's flow gate paces RADIO_STATUS itself (ArduPilot integrates every report into its
+        // stream slowdown, so 100 Hz reports would wind it up 100x faster than intended)
+        MlinkFlowTick((uint8_t)((float)linkStats.uplink_Link_quality * 2.55), (uint8_t)linkStats.uplink_RSSI_1);
+        uint8_t mb[256];
+        uint16_t mn;
+        while ((mn = MlinkSerialOut(mb, sizeof(mb))) > 0)
+            _outputPort->write(mb, mn);
+        return;
+    }
+#endif
     if ((now - lastSentFlowCtrl) > 10)
     {
         lastSentFlowCtrl = now;
 
         // Software-based flow control for mavlink
         uint8_t percentage_remaining = ((MAV_INPUT_BUF_LEN - mavlinkInputBuffer.size()) * 100) / MAV_INPUT_BUF_LEN;
-#if defined(MLINK)
-        if (OtaIsMlink)
-        {
-            const uint32_t bl = MlinkRelBacklog();
-            percentage_remaining = bl < 8192 ? 100 : bl < 20000 ? 75 : bl < 30000 ? 40 : 10;
-        }
-#endif
 
         // Populate radio status packet
         const mavlink_radio_status_t radio_status {
@@ -128,16 +134,6 @@ void SerialMavlink::sendQueuedData(uint32_t maxBytesToSend)
         _outputPort->write(buf, len);
     }
 
-#if defined(MLINK)
-    if (OtaIsMlink)
-    {
-        uint8_t mb[256];
-        uint16_t mn;
-        while ((mn = MlinkSerialOut(mb, sizeof(mb))) > 0)
-            _outputPort->write(mb, mn);
-        return;
-    }
-#endif
     auto size = mavlinkOutputBuffer.size();
     if (size == 0)
     {
