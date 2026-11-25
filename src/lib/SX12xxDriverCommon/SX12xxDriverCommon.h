@@ -70,9 +70,17 @@ public:
     bool (*RXdoneCallback)(rx_status crcFail); //function pointer for callback
     void (*TXdoneCallback)(); //function pointer for callback
 
+#if defined(MLINK)
+    #define RXBuffSize 128
+#else
     #define RXBuffSize 16
+#endif
     WORD_ALIGNED_ATTR uint8_t RXdataBuffer[RXBuffSize];
     WORD_ALIGNED_ATTR uint8_t RXdataBufferSecond[RXBuffSize];
+    uint8_t RXdataLength = 0;       // explicit-header modes: length of the last packet in RXdataBuffer
+    uint8_t RXdataLengthSecond = 0;
+    uint8_t TxLen = 0;              // explicit-header modes: length of the next TXnb (0 = PayloadLength), one-shot
+    bool explicitHeader = false;
 
     ///////////Radio Variables////////
     uint32_t currFreq;  // This actually the reg value! TODO fix the naming!

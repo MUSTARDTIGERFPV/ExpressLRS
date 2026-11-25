@@ -154,6 +154,7 @@ void SX1280Driver::Config(uint8_t bw, uint8_t sf, uint8_t cr, uint32_t regfreq,
                           uint32_t flrcSyncWord, uint16_t flrcCrcSeed, RadioBandMod::Combined modulation)
 {
     const uint8_t mode = RadioBandMod::isFLRC(modulation) ? SX1280_PACKET_TYPE_FLRC : SX1280_PACKET_TYPE_LORA;
+    explicitHeader = false;
 
     PayloadLength = _PayloadLength;
     IQinverted = InvertIQ;
@@ -175,7 +176,14 @@ void SX1280Driver::Config(uint8_t bw, uint8_t sf, uint8_t cr, uint32_t regfreq,
 #else
         SX1280_RadioLoRaPacketLengthsModes_t packetLengthType = SX1280_LORA_PACKET_FIXED_LENGTH;
 #endif
+        explicitHeader = PayloadLength > 13;
+        if (explicitHeader)
+            packetLengthType = SX1280_LORA_PACKET_VARIABLE_LENGTH;
         SetPacketParamsLoRa(PreambleLength, packetLengthType, InvertIQ);
+#if !defined(MLINK_FEI)
+        if (explicitHeader)
+            modeSupportsFei = false;
+#endif
     }
     SetFrequencyReg(regfreq, SX12XX_Radio_All);
 
@@ -305,6 +313,7 @@ void SX1280Driver::ConfigModParamsLoRa(uint8_t bw, uint8_t sf, uint8_t cr)
 void SX1280Driver::SetPacketParamsLoRa(uint8_t PreambleLength, SX1280_RadioLoRaPacketLengthsModes_t HeaderType, uint8_t InvertIQ)
 {
     uint8_t buf[7];
+    lastPreamble = PreambleLength;
 
     buf[0] = PreambleLength;
     buf[1] = HeaderType;
@@ -440,6 +449,12 @@ void ICACHE_RAM_ATTR SX1280Driver::ClearIrqStatus(uint16_t irqMask, SX12XX_Radio
 void ICACHE_RAM_ATTR SX1280Driver::TXnbISR()
 {
     currOpmode = SX1280_MODE_FS; // radio goes to FS after TX
+    if (explicitHeader)
+    {
+        uint8_t pp[7] = {lastPreamble, SX1280_LORA_PACKET_VARIABLE_LENGTH, PayloadLength, SX1280_LORA_CRC_OFF,
+                         (uint8_t)(IQinverted ? SX1280_LORA_IQ_INVERTED : SX1280_LORA_IQ_NORMAL), 0, 0};
+        hal.WriteCommand(SX1280_RADIO_SET_PACKETPARAMS, pp, sizeof(pp), SX12XX_Radio_All);
+    }
 #ifdef DEBUG_SX1280_OTA_TIMING
     endTX = micros();
     DBGLN("TOA: %d", endTX - beginTX);
@@ -494,14 +509,23 @@ void ICACHE_RAM_ATTR SX1280Driver::TXnb(uint8_t * data, bool sendGeminiBuffer, u
     }
 
     RFAMP.TXenable(radioNumber); // do first to allow PA stablise
+    uint8_t txLen = PayloadLength;
+    if (explicitHeader)
+    {
+        txLen = TxLen ? TxLen : PayloadLength;
+        TxLen = 0;
+        uint8_t pp[7] = {lastPreamble, SX1280_LORA_PACKET_VARIABLE_LENGTH, txLen, SX1280_LORA_CRC_OFF,
+                         (uint8_t)(IQinverted ? SX1280_LORA_IQ_INVERTED : SX1280_LORA_IQ_NORMAL), 0, 0};
+        hal.WriteCommand(SX1280_RADIO_SET_PACKETPARAMS, pp, sizeof(pp), radioNumber);
+    }
     if (sendGeminiBuffer)
     {
-        hal.WriteBuffer(SX1280_TX_BUFFER_BASE, data, PayloadLength, SX12XX_Radio_1);
-        hal.WriteBuffer(SX1280_TX_BUFFER_BASE, dataGemini, PayloadLength, SX12XX_Radio_2);
+        hal.WriteBuffer(SX1280_TX_BUFFER_BASE, data, txLen, SX12XX_Radio_1);
+        hal.WriteBuffer(SX1280_TX_BUFFER_BASE, dataGemini, txLen, SX12XX_Radio_2);
     }
     else
     {
-        hal.WriteBuffer(SX1280_TX_BUFFER_BASE, data, PayloadLength, radioNumber);
+        hal.WriteBuffer(SX1280_TX_BUFFER_BASE, data, txLen, radioNumber);
     }
 
     instance->SetMode(SX1280_MODE_TX, radioNumber);
@@ -524,11 +548,11 @@ bool ICACHE_RAM_ATTR SX1280Driver::RXnbISR(uint16_t irqStatus, SX12XX_Radio_Numb
     if (fail == SX12XX_RX_OK)
     {
         uint8_t FIFOaddr = 0;
-        if (!GetRxBufferAddr(radioNumber, &FIFOaddr))
+        if (!GetRxBufferAddr(radioNumber, &FIFOaddr, &RXdataLength))
         {
             return false;
         }
-        hal.ReadBuffer(FIFOaddr, RXdataBuffer, PayloadLength, radioNumber);
+        hal.ReadBuffer(FIFOaddr, RXdataBuffer, RXdataLength, radioNumber);
     }
 
     return RXdoneCallback(fail);
@@ -540,12 +564,17 @@ void ICACHE_RAM_ATTR SX1280Driver::RXnb()
     SetMode(SX1280_MODE_RX_CONT, SX12XX_Radio_All);
 }
 
-bool ICACHE_RAM_ATTR SX1280Driver::GetRxBufferAddr(SX12XX_Radio_Number_t radioNumber, uint8_t *rxBufferAddr)
+bool ICACHE_RAM_ATTR SX1280Driver::GetRxBufferAddr(SX12XX_Radio_Number_t radioNumber, uint8_t *rxBufferAddr, uint8_t *rxLen)
 {
     WORD_ALIGNED_ATTR uint8_t status[2] = {0};
     const auto chipStatus = hal.ReadCommand(SX1280_RADIO_GET_RXBUFFERSTATUS, status, 2, radioNumber);
 
     *rxBufferAddr = status[1];
+    if (rxLen)
+    {
+        uint8_t l = explicitHeader ? status[0] : PayloadLength;
+        *rxLen = l > RXBuffSize ? RXBuffSize : l;
+    }
 
     return chipStatus == (SX1280_STATUS_CIRCUIT_MODE_RX | SX1280_STATUS_COMMAND_DATA_AVAILABLE);
 }
@@ -596,9 +625,9 @@ void ICACHE_RAM_ATTR SX1280Driver::CheckForSecondPacket()
             if (second_rx_fail == SX12XX_RX_OK)
             {
                 uint8_t FIFOaddr = 0;
-                if (GetRxBufferAddr(radio[secondRadioIdx], &FIFOaddr))
+                if (GetRxBufferAddr(radio[secondRadioIdx], &FIFOaddr, &RXdataLengthSecond))
                 {
-                    hal.ReadBuffer(FIFOaddr, RXdataBufferSecond, PayloadLength, radio[secondRadioIdx]);
+                    hal.ReadBuffer(FIFOaddr, RXdataBufferSecond, RXdataLengthSecond, radio[secondRadioIdx]);
                     hasSecondRadioGotData = true;
                 }
             }

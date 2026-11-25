@@ -201,8 +201,16 @@ uint8_t ICACHE_RAM_ATTR SX1280Hal::ReadRegister(uint16_t address, SX12XX_Radio_N
     return data;
 }
 
+#define SX1280_SPI_CHUNK 60
 void ICACHE_RAM_ATTR SX1280Hal::WriteBuffer(uint8_t offset, uint8_t *buffer, uint8_t size, SX12XX_Radio_Number_t radioNumber)
 {
+    while (size > SX1280_SPI_CHUNK)
+    {
+        WriteBuffer(offset, buffer, SX1280_SPI_CHUNK, radioNumber);
+        offset += SX1280_SPI_CHUNK;
+        buffer += SX1280_SPI_CHUNK;
+        size -= SX1280_SPI_CHUNK;
+    }
     WORD_ALIGNED_ATTR uint8_t OutBuffer[WORD_PADDED(size + 2)] = {
         SX1280_RADIO_WRITE_BUFFER,
         offset
@@ -219,6 +227,13 @@ void ICACHE_RAM_ATTR SX1280Hal::WriteBuffer(uint8_t offset, uint8_t *buffer, uin
 
 void ICACHE_RAM_ATTR SX1280Hal::ReadBuffer(uint8_t offset, uint8_t *buffer, uint8_t size, SX12XX_Radio_Number_t radioNumber)
 {
+    while (size > SX1280_SPI_CHUNK)
+    {
+        ReadBuffer(offset, buffer, SX1280_SPI_CHUNK, radioNumber);
+        offset += SX1280_SPI_CHUNK;
+        buffer += SX1280_SPI_CHUNK;
+        size -= SX1280_SPI_CHUNK;
+    }
     WORD_ALIGNED_ATTR uint8_t OutBuffer[WORD_PADDED(size + 3)] = {
         SX1280_RADIO_READ_BUFFER,
         offset,

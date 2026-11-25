@@ -7,6 +7,9 @@
  */
 
 #include "OTA.h"
+#if defined(MLINK)
+#include "mlink_elrs.h"
+#endif
 #include <cassert>
 
 static_assert(sizeof(OTA_Packet4_s) == OTA4_PACKET_SIZE, "OTA4 packet struct is invalid!");
@@ -551,7 +554,10 @@ void ICACHE_RAM_ATTR GeneratePacketCrcStd(OTA_Packet_s * const otaPktPtr)
 
 void OtaUpdateSerializers(OtaSwitchMode_e const switchMode, uint8_t packetSize)
 {
-    OtaIsFullRes = (packetSize == OTA8_PACKET_SIZE);
+    OtaIsFullRes = (packetSize >= OTA8_PACKET_SIZE); // MLINK rates reuse OTA8 for SYNC and the RC block
+#if defined(MLINK)
+    OtaIsMlink = (packetSize > OTA8_PACKET_SIZE);
+#endif
 
     if (OtaIsFullRes)
     {

@@ -25,7 +25,12 @@
 #define STR_LUA_PACKETRATES \
     "D50Hz(-112dBm);25Hz(-123dBm);50Hz(-120dBm);100Hz(-117dBm);100Hz Full(-112dBm);200Hz(-112dBm)"
 #elif defined(RADIO_SX128X)
-#define STR_LUA_PACKETRATES \
+#if defined(MLINK)
+#define STR_LUA_MLINK "M33 LI8(-113dBm);M50(-112dBm);M83(-108dBm);"
+#else
+#define STR_LUA_MLINK ""
+#endif
+#define STR_LUA_PACKETRATES STR_LUA_MLINK \
 "50Hz(-115dBm);100Hz Full(-112dBm);150Hz(-112dBm);250Hz(-108dBm);333Hz Full(-105dBm);500Hz(-105dBm);" \
 "D250(-104dBm);D500(-104dBm);F500(-104dBm);F1000(-104dBm)"
 #elif defined(RADIO_LR1121)

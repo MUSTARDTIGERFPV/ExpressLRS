@@ -112,6 +112,9 @@ typedef enum : uint8_t
     RATE_FSK_2G4_250HZ_DVDA,
     RATE_FSK_2G4_500HZ_DVDA,
     RATE_FSK_2G4_1000HZ,
+    RATE_MLINK_2G4_SF6,     // MAVLink link: explicit header, variable length, LI 4/5
+    RATE_MLINK_2G4_SF7,
+    RATE_MLINK_2G4_SF7_LI8,
 
     RATE_LORA_DUAL_100HZ_8CH = 100,
     RATE_LORA_DUAL_150HZ,
@@ -284,7 +287,11 @@ enum eAuxChannels : uint8_t
 extern SX127xDriver Radio;
 
 #elif defined(RADIO_SX128X)
+#if defined(MLINK)
+#define RATE_MAX 13     // 2xFLRC + 2xDVDA + 4xLoRa + 2xFullRes + 3xMLINK
+#else
 #define RATE_MAX 10     // 2xFLRC + 2xDVDA + 4xLoRa + 2xFullRes
+#endif
 #define RATE_BINDING RATE_LORA_2G4_50HZ
 
 extern SX1280Driver Radio;

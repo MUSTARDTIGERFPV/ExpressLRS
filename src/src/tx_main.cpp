@@ -35,6 +35,12 @@ void sendMAVLinkTelemetryToBackpack(uint8_t *) {}
 #include "CRSFParser.h"
 #include "CRSFRouter.h"
 #include "MAVLink.h"
+#if defined(MLINK)
+#include "mlink_elrs.h"
+#endif
+#if defined(BENCH_STATS)
+extern volatile uint32_t benchTxStartUs, benchTxLen;
+#endif
 #include "TXModuleEndpoint.h"
 #include "TXOTAConnector.h"
 #include "TXUSBConnector.h"
@@ -234,6 +240,25 @@ static bool ICACHE_RAM_ATTR ProcessDownlinkPacket(SX12xxDriverCommon::rx_status 
 
   OTA_Packet_s * const otaPktPtr = (OTA_Packet_s * const)Radio.RXdataBuffer;
   OTA_Packet_s * const otaPktPtrSecond = (OTA_Packet_s * const)Radio.RXdataBufferSecond;
+
+#if defined(MLINK)
+  if (OtaIsMlink)
+  {
+    uint8_t * const pkt = Radio.RXdataBuffer;
+    const uint8_t len = Radio.RXdataLength;
+    if (len == OTA8_PACKET_SIZE || !MlinkCrcOk(pkt, len))
+      return false;
+    LastTLMpacketRecv_Ms = millis();
+    LqTQly.add();
+    Radio.GetLastPacketStats();
+    linkStats.downlink_SNR = SNR_DESCALE(Radio.LastPacketSNRRaw);
+    linkStats.downlink_RSSI_1 = Radio.LastPacketRSSI;
+    linkStats.downlink_RSSI_2 = Radio.LastPacketRSSI2;
+    LinkStatsFromOta((OTA_LinkStats_s *)(pkt + 1));
+    MlinkOnPacket(pkt, len);
+    return true;
+  }
+#endif
 
   if (!OtaValidatePacketCrc(otaPktPtr))
   {
@@ -497,6 +522,13 @@ void SetRFLinkRate(uint8_t index) // Set speed of RF link
   OtaNonce = 0;
 
   OtaUpdateSerializers(newSwitchMode, ModParams->PayloadLength);
+#if defined(MLINK)
+    if (OtaIsMlink)
+    {
+        MlinkInit(true);
+        MlinkSetAirParams(ModParams->sf >> 4, ModParams->cr, ModParams->PreambleLen, ModParams->PayloadLength);
+    }
+#endif
   DataUlSender.setMaxPackageIndex(ELRS_MSP_MAX_PACKAGES);
   DataDlReceiver.setMaxPackageIndex(OtaIsFullRes ? ELRS8_DATA_DL_MAX_PACKAGES : ELRS4_DATA_DL_MAX_PACKAGES);
 
@@ -536,6 +568,10 @@ void ICACHE_RAM_ATTR SendRCdataToRF()
   // ESP requires word aligned buffer
   WORD_ALIGNED_ATTR OTA_Packet_s otaPkt = {0};
   static uint8_t syncSlot;
+#if defined(MLINK)
+  static WORD_ALIGNED_ATTR uint8_t mlinkPkt[RXBuffSize];
+  uint8_t mlinkLen = 0;
+#endif
 
   const bool isTlmDisarmed = config.GetTlm() == TLM_RATIO_DISARMED;
   uint32_t SyncInterval = (connectionState == connected && !isTlmDisarmed) ? ExpressLRS_currAirRate_RFperfParams->SyncPktIntervalConnected : ExpressLRS_currAirRate_RFperfParams->SyncPktIntervalDisconnected;
@@ -562,6 +598,17 @@ void ICACHE_RAM_ATTR SendRCdataToRF()
   }
   else
   {
+#if defined(MLINK)
+    if (OtaIsMlink)
+    {
+      WORD_ALIGNED_ATTR OTA_Packet_s rc = {0};
+      OtaPackChannelData(&rc, ChannelData, false);
+      if (dontSendChannelData)
+        rc.full.rc.packetType = PACKET_TYPE_DATA; // no fresh RC: the RX must not output channels
+      mlinkLen = MlinkBuildUplink(mlinkPkt, (uint8_t *)&rc);
+    }
+    else
+#endif
     if (firmwareOptions.is_airport)
     {
       OtaPackAirportData(&otaPkt, &apInputBuffer);
@@ -641,6 +688,31 @@ void ICACHE_RAM_ATTR SendRCdataToRF()
   else
 #endif
   {
+#if defined(MLINK)
+    if (mlinkLen)
+    {
+#if defined(BENCH_STATS)
+      benchTxStartUs = micros();
+      benchTxLen = mlinkLen;
+#endif
+      Radio.TxLen = mlinkLen;
+      Radio.TXnb(mlinkPkt, false, mlinkPkt, transmittingRadio);
+      return;
+    }
+    if (OtaIsMlink)
+    {
+      // SYNC (standard OTA8 layout + CRC in the first 13 bytes), zero-padded to the max length
+      memset(mlinkPkt, 0, sizeof(mlinkPkt));
+      memcpy(mlinkPkt, &otaPkt, OTA8_PACKET_SIZE);
+      Radio.TxLen = MlinkMaxLen();
+#if defined(BENCH_STATS)
+      benchTxStartUs = micros();
+      benchTxLen = Radio.TxLen;
+#endif
+      Radio.TXnb(mlinkPkt, false, mlinkPkt, transmittingRadio);
+      return;
+    }
+#endif
     Radio.TXnb((uint8_t*)&otaPkt, false, (uint8_t*)&otaPkt, transmittingRadio);
   }
 }
@@ -840,8 +912,17 @@ bool ICACHE_RAM_ATTR RXdoneISR(SX12xxDriverCommon::rx_status const status)
   return packetSuccessful;
 }
 
+#if defined(BENCH_STATS)
+volatile uint32_t benchTxStartUs, benchTxLen;
+volatile uint32_t benchToaUs[256];
+#endif
 void ICACHE_RAM_ATTR TXdoneISR()
 {
+#if defined(BENCH_STATS)
+  if (benchTxLen && benchTxLen < 256)
+    benchToaUs[benchTxLen] = micros() - benchTxStartUs;
+  benchTxLen = 0;
+#endif
   if (!busyTransmitting)
   {
     return; // Already finished transmission and do not call HandleFHSS() a second time, which may hop the frequency!
@@ -1121,9 +1202,16 @@ static void HandleUARTin()
     }
     if (config.GetLinkMode() == TX_MAVLINK_MODE)
     {
+#if defined(MLINK)
+      if (OtaIsMlink)
+        MlinkSerialIn(buf, size);
+      else
+#endif
+      {
       uartInputBuffer.lock();
       uartInputBuffer.pushBytes(buf, size);
       uartInputBuffer.unlock();
+      }
     }
     else
     {
@@ -1165,7 +1253,11 @@ static void HandleUARTin()
     }
   }
 
+#if defined(MLINK)
+  if (config.GetLinkMode() == TX_MAVLINK_MODE && !OtaIsMlink)
+#else
   if (config.GetLinkMode() == TX_MAVLINK_MODE)
+#endif
   {
     // Use DataUlSender for MAVLINK uplink data
     uint8_t *nextPayload = 0;
@@ -1404,6 +1496,10 @@ void setup()
     }
 
     config.Load(); // Load the stored values from eeprom
+#if defined(MLINK_FORCE_RATE)
+    config.SetRate(MLINK_FORCE_RATE);
+    config.SetLinkMode(TX_MAVLINK_MODE);
+#endif
 
     Radio.currFreq = FHSSgetInitialFreq(); //set frequency first or an error will occur!!!
     #if defined(RADIO_SX127X)
@@ -1477,6 +1573,29 @@ void loop()
 {
   uint32_t now = millis();
 
+#if defined(BENCH_STATS)
+  {
+    static uint32_t benchLast;
+    if (now - benchLast >= 1000)
+    {
+      benchLast = now;
+      TxUSB->printf("#TX t=%lu cs=%d rate=%u lq=%u rssi=%d snr=%d mode=%u tlm=%u uartIn=%u\n", (unsigned long)now, (int)connectionState,
+        (unsigned)ExpressLRS_currAirRate_Modparams->index, linkStats.downlink_Link_quality, linkStats.downlink_RSSI_1,
+        linkStats.downlink_SNR, (unsigned)config.GetLinkMode(), (unsigned)ExpressLRS_currTlmDenom, uartInputBuffer.size());
+      TxUSB->printf("#TXA ant=%u rssi1=%d rssi2=%d\n", (unsigned)config.GetAntennaMode(), (int)linkStats.downlink_RSSI_1, (int)linkStats.downlink_RSSI_2);
+#if defined(MLINK)
+      if (mlinkEp)
+        TxUSB->printf("#TXM fIn=%u fOut=%u fBad=%u strIn=%u strSent=%u sup=%u relIn=%u relOut=%u seg=%u retx=%u pTx=%u pRx=%u dMiss=%u relDropFull=%u txCum=%u rxCum=%u rxBm=%04x nextSeq=%u dup=%u\n", mlinkEp->st.framesIn, mlinkEp->st.framesOut, mlinkEp->st.framesBad, mlinkEp->st.strIn, mlinkEp->st.strSent, mlinkEp->st.strSuperseded, mlinkEp->st.relBytesIn, mlinkEp->st.relBytesOut, mlinkEp->st.segSent, mlinkEp->st.segRetx, mlinkEp->st.pktTx, mlinkEp->st.pktRx, mlinkEp->st.deltaMiss, mlinkEp->st.relDropFull, mlinkEp->st.dbgTxCum, mlinkEp->st.dbgRxCum, mlinkEp->st.dbgRxBm, mlinkEp->st.dbgNextSeq, mlinkEp->st.segDupRx);
+#endif
+      TxUSB->printf("#TOA");
+      for (int l = 13; l < 256; l++)
+        if (benchToaUs[l])
+          TxUSB->printf(" %d:%u", l, (unsigned)benchToaUs[l]);
+      TxUSB->printf("\n");
+    }
+  }
+#endif
+
   HandleUARTout(); // Only used for non-CRSF output
 
   #if defined(USE_BLE_JOYSTICK)
@@ -1515,6 +1634,15 @@ void loop()
   if (!firmwareOptions.is_airport)
   {
     checkSendLinkStatsToHandset(now);
+#if defined(MLINK)
+    if (OtaIsMlink && config.GetLinkMode() == TX_MAVLINK_MODE)
+    {
+      uint8_t mb[256];
+      uint16_t mn;
+      while ((mn = MlinkSerialOut(mb, sizeof(mb))) > 0)
+        TxUSB->write(mb, mn);
+    }
+#endif
     if (DataDlReceiver.HasFinishedData())
     {
       if (CRSFinBuffer[0] == CRSF_ADDRESS_USB)

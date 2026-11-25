@@ -1,0 +1,289 @@
+#pragma once
+// MLINK: MAVLink-aware link layer for a dedicated ELRS MAVLink mode (5.x prototype).
+//
+// Data plane, per direction:
+//  - MAVLink frames are parsed on ingress and re-encoded as compact "records"
+//      [code 1B (msg table index; 0xFF = escape + 3B msgid, 0xFE = raw frame + 2B len)]
+//      [pair 1B (static sys/comp table; 0xFF = escape + 2B)] [len 1B] [payload]
+//    The far end rebuilds MAVLink v2 with its own seq and a fresh CRC (CRC_EXTRA from the table).
+//  - Reliable class (params, missions, commands, FTP, STATUSTEXT, ...): ordered byte stream of records,
+//    segmented, selective-repeat ARQ with a 16-segment window, cumulative ack + 16-bit SACK bitmap.
+//  - Stream class (telemetry): latest-wins table keyed by sys/comp/msgid/instance; a newer copy replaces
+//    a queued older one, so a slow link lowers update rates instead of corrupting frames.
+//
+// Air interface: fixed frame period, ground (TX) is master. Each frame = one uplink packet then one downlink
+// packet. The uplink carries the downlink grant for the same frame, so the split adapts every frame with no
+// agreement state to lose (the air side only ever transmits in response to an uplink it decoded).
+#include <cstdint>
+#include <cstring>
+
+#ifndef MLINK_WINDOW
+#define MLINK_WINDOW 16 // segments in flight per direction
+#endif
+#define MLINK_SEQ_MOD 64
+#define MLINK_MAX_PKT 255
+#define MLINK_STREAM_SLOTS 48
+#define MLINK_STREAM_REC_MAX 200
+#define MLINK_REL_TX_BUF 4096     // priority lane: commands, missions, STATUSTEXT
+#ifndef MLINK_REL_TX_BUF_LO
+#define MLINK_REL_TX_BUF_LO 40960 // bulk lane: a whole ArduPilot param list (~38 KB compact)
+#endif
+#define MLINK_REL_RX_BUF 2048
+#define MLINK_EGRESS_BUF 4096
+
+// chunk kinds inside a packet body
+#define MLINK_CHUNK_END 0x00
+#define MLINK_CHUNK_SEG 0x40    // | seq(6), then len(1), data
+#define MLINK_CHUNK_STREAM 0x80 // then one record
+#define MLINK_CHUNK_SEG_LO 0xC0 // | seq(6): segment carrying bulk-lane bytes
+
+struct MlinkStats
+{
+    uint32_t pktTx, pktRx;              // packets built / accepted
+    uint32_t relBytesIn, relBytesOut;   // reliable record bytes queued / delivered in order
+    uint32_t segSent, segRetx, segDupRx;
+    uint32_t strIn, strSent, strSuperseded, strEvicted;
+    uint32_t framesIn, framesOut, framesBad, rawFrames;
+    uint32_t relDropFull;               // reliable records refused (ingress buffer full)
+    uint64_t strAgeSumMs;               // sum of queue age of sent stream records
+    uint32_t strDelta, strFull, deltaMiss, strBytes, strRawBytes;
+    uint8_t dbgTxCum, dbgRxCum, dbgNextSeq; uint16_t dbgRxBm;  // last ack sent / received, sender next seq // delta coding: chunks, misses, bytes on air vs full
+};
+
+// ---------------- MAVLink ingress parser / egress builder ----------------
+class MlinkMav
+{
+public:
+    // feed serial bytes; complete frames are handed to onFrame(frame, len)
+    template <typename F> void parse(const uint8_t *d, uint32_t n, F onFrame)
+    {
+        for (uint32_t i = 0; i < n; i++)
+        {
+            uint8_t c = d[i];
+            if (pos == 0)
+            {
+                if (c != 0xFD && c != 0xFE)
+                    continue;
+                need = 0;
+            }
+            buf[pos++] = c;
+            if (pos == 2)
+                need = (buf[0] == 0xFD) ? (uint16_t)(12 + buf[1]) : (uint16_t)(8 + buf[1]);
+            if (pos == 3 && buf[0] == 0xFD && (buf[2] & 0x01))
+                need += 13; // signed
+            if (need && pos >= need)
+            {
+                onFrame(buf, pos);
+                pos = 0;
+            }
+            if (pos >= sizeof(buf))
+                pos = 0;
+        }
+    }
+    static bool checkCrc(const uint8_t *f, uint16_t len, uint8_t crcExtra);
+    static uint16_t crc(const uint8_t *d, uint16_t n, uint16_t c = 0xFFFF);
+
+private:
+    uint8_t buf[300];
+    uint16_t pos = 0, need = 0;
+};
+
+// encode a MAVLink frame into a record; returns record length, 0 = drop (bad), sets reliable/key
+uint16_t mlinkEncodeRecord(const uint8_t *frame, uint16_t len, uint8_t *rec, uint8_t &reliable, uint32_t &key, MlinkStats &st);
+// decode one record from rec (avail bytes); returns consumed bytes or 0 if incomplete; emits a frame via out
+class MlinkEgress
+{
+public:
+    // returns consumed, 0 if more bytes needed
+    uint16_t decode(const uint8_t *rec, uint16_t avail, uint8_t *frameOut, uint16_t &frameLen);
+
+private:
+    uint8_t seqFor(uint8_t sys, uint8_t comp);
+    uint16_t seqKey[16];
+    uint8_t seqVal[16];
+    uint8_t seqN = 0;
+};
+uint16_t mlinkRecordLen(const uint8_t *rec, uint16_t avail); // 0 if incomplete
+
+// ---------------- byte ring ----------------
+template <uint16_t N> class MlinkRing
+{
+public:
+    uint16_t size() const { return count; }
+    uint16_t free() const { return N - count; }
+    bool push(const uint8_t *d, uint16_t n)
+    {
+        if (n > free())
+            return false;
+        for (uint16_t i = 0; i < n; i++)
+            buf[(head + count + i) % N] = d[i];
+        count += n;
+        return true;
+    }
+    uint16_t peek(uint8_t *d, uint16_t n, uint16_t off = 0) const
+    {
+        if (off >= count)
+            return 0;
+        if (n > count - off)
+            n = count - off;
+        for (uint16_t i = 0; i < n; i++)
+            d[i] = buf[(head + off + i) % N];
+        return n;
+    }
+    void drop(uint16_t n)
+    {
+        if (n > count)
+            n = count;
+        head = (head + n) % N;
+        count -= n;
+    }
+
+private:
+    uint8_t buf[N];
+    uint16_t head = 0, count = 0;
+};
+
+// ---------------- reliable sender (selective repeat) ----------------
+class MlinkRelTx
+{
+public:
+    bool push(const uint8_t *rec, uint16_t n, bool bulk) { return bulk ? qLo.push(rec, n) : q.push(rec, n); }
+    uint32_t backlog() const; // unsent + unacked bytes
+    uint32_t bulkBacklog() const { return qLo.size(); }
+    // write segment chunks into out (max bytes), returns bytes written; pktStamp = stamp of this packet
+    uint16_t fill(uint8_t *out, uint16_t max, uint32_t pktStamp, MlinkStats &st, bool retxOnly = false);
+    bool hasRetx() const;
+    uint8_t nextSeqNo() const { return nextSeq; }
+    // ack from peer, covering our packets with stamp <= coveredStamp
+    void onAck(uint8_t cum, uint16_t bitmap, uint32_t coveredStamp);
+    uint16_t maxSeg = 250;
+
+private:
+    struct Seg { bool used, retx, bulk; uint8_t seq; uint8_t len; uint32_t stamp; uint8_t data[250]; };
+    Seg win[MLINK_WINDOW];
+    uint8_t nextSeq = 0;
+    MlinkRing<MLINK_REL_TX_BUF> q;
+    MlinkRing<MLINK_REL_TX_BUF_LO> qLo;
+    uint16_t inflightBytes = 0;
+};
+
+// ---------------- reliable receiver ----------------
+class MlinkRelRx
+{
+public:
+    // returns false if the segment could not be accepted (no space)
+    void onSegment(uint8_t seq, bool bulk, const uint8_t *d, uint8_t len, MlinkStats &st);
+    void ack(uint8_t &cum, uint16_t &bitmap) const;
+    uint8_t nextExpected() const { return next; }
+    MlinkRing<MLINK_REL_RX_BUF> out;   // in-order record bytes, priority lane
+    MlinkRing<MLINK_REL_RX_BUF> outLo; // bulk lane
+
+private:
+    struct Slot { bool have, bulk; uint8_t len; uint8_t data[250]; };
+    Slot ro[MLINK_WINDOW];
+    uint8_t next = 0;
+};
+
+// ---------------- latest-wins stream table, with delta coding ----------------
+// STREAM chunk: [0x80 | slot(6)] [V = isDelta<<7 | back(3)<<4 | ver(4)] then
+//   full : the record (code, pair, len, payload)
+//   delta: [dlen] [plen] [zrle(payload XOR base)]  where base = version (ver - back) of this slot, which the receiver
+//          confirmed (packet-level "got your last" bit) and still holds (receiver keeps MLINK_DELTA_VERS versions per slot)
+#define MLINK_DELTA_MAXPL 64
+#define MLINK_DELTA_VERS 4
+uint16_t mlinkRecordHdrLen(const uint8_t *rec);
+
+class MlinkStreams
+{
+public:
+    void put(uint32_t key, const uint8_t *rec, uint16_t len, uint32_t nowMs, MlinkStats &st);
+    // write oldest pending records as STREAM chunks into out, returns bytes written
+    uint16_t fill(uint8_t *out, uint16_t max, uint32_t nowMs, MlinkStats &st);
+    // the peer did (or did not) receive the packet we last sent
+    void onLastPacketAck(bool got);
+    uint16_t pendingBytes() const;
+    bool deltaEnabled = true;
+
+private:
+    struct Ent
+    {
+        bool used, pending, sentFlag;
+        uint32_t key;
+        uint32_t t;
+        uint8_t len;
+        uint8_t rec[MLINK_STREAM_REC_MAX];
+        uint8_t ver;            // version of the last copy put on the air
+        int8_t baseVer;         // newest version the receiver confirmed, -1 = none
+        uint8_t baseLen, sentVer, sentLen;
+        uint8_t base[MLINK_DELTA_MAXPL], sent[MLINK_DELTA_MAXPL];
+    };
+    uint16_t encode(Ent &x, uint8_t slot, uint8_t *out, uint16_t room, MlinkStats &st, bool commit);
+    Ent e[MLINK_STREAM_SLOTS];
+};
+
+class MlinkStreamRx
+{
+public:
+    // parse one STREAM chunk at c (avail bytes), emit the rebuilt record into recOut; returns consumed bytes
+    // (0 = malformed), recLen = 0 if nothing to deliver (missing base)
+    uint16_t onChunk(const uint8_t *c, uint16_t avail, uint8_t *recOut, uint16_t &recLen, MlinkStats &st);
+
+private:
+    struct Ver { bool valid; uint8_t ver, hl, len; uint8_t hdr[8]; uint8_t data[MLINK_DELTA_MAXPL]; };
+    Ver v[MLINK_STREAM_SLOTS][MLINK_DELTA_VERS];
+    uint8_t nextIns[MLINK_STREAM_SLOTS];
+};
+
+// ---------------- endpoint ----------------
+struct MlinkPolicy
+{
+    uint8_t relSharePct = 60; // when both classes are waiting, reliable gets at most this share of a packet
+};
+
+class MlinkEndpoint
+{
+public:
+    explicit MlinkEndpoint(bool isGround) : extHdr(isGround ? 11 : 5), peerExtHdr(isGround ? 5 : 11), ground(isGround) {}
+    // serial side
+    void ingress(const uint8_t *d, uint32_t n, uint32_t nowMs);
+    uint16_t egressAvail() const { return egress.size(); }
+    uint16_t egressRead(uint8_t *d, uint16_t n)
+    {
+        uint16_t r = egress.peek(d, n);
+        egress.drop(r);
+        return r;
+    }
+    // air side. Packet = [extHdr bytes owned by the caller (RC / link stats)] [MLINK header 4 B] [chunks] [CRC16 2 B, caller].
+    // Air interface must strictly alternate (TDD): an ack in a received packet covers everything this end sent before it.
+    uint16_t buildPacket(uint8_t *pkt, uint16_t maxLen, uint32_t nowMs, uint8_t grantOut = 0);
+    void onPacket(const uint8_t *pkt, uint16_t len, uint32_t nowMs);
+    uint32_t backlogBytes() const { return relTx.backlog() + streams.pendingBytes(); }
+    uint32_t relBacklog() const { return relTx.backlog(); }
+    uint32_t peerBacklog = 0; // from the last downlink header (ground only)
+    uint8_t lastGrant = 0;    // grant from the last uplink (air only)
+    uint8_t extHdr;           // caller-owned leading bytes of OUR packets: ground 11 (OTA8 RC block), air 5 (type + OTA_LinkStats)
+    uint8_t peerExtHdr;       // ... and of the packets we receive
+    uint16_t headerLen() const { return (uint16_t)(extHdr + 4); }
+    MlinkPolicy pol;
+    MlinkStats st{};
+    void setDelta(bool on) { streams.deltaEnabled = on; }
+
+private:
+    void deliverRel();
+    void deliverLane(MlinkRing<MLINK_REL_RX_BUF> &ring);
+    bool ground;
+    uint32_t txStamp = 0;
+    MlinkMav mav;
+    MlinkRelTx relTx;
+    MlinkRelRx relRx;
+    MlinkStreams streams;
+    MlinkStreamRx streamRx;
+    bool rxSinceTx = false;
+    // scratch for the receive path (runs in the radio ISR on ESP32: keep it off the small ISR stack; calls are serialised)
+    uint8_t scrA[300], scrB[300];
+    MlinkEgress eg;
+    MlinkRing<MLINK_EGRESS_BUF> egress;
+};
+
+uint8_t mlinkBacklogEncode(uint32_t bytes);
+uint32_t mlinkBacklogDecode(uint8_t code);

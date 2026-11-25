@@ -1,0 +1,287 @@
+// ---------------- streams ----------------
+uint16_t mlinkRecordHdrLen(const uint8_t *r)
+{
+    uint16_t p = (r[0] == 0xFF) ? 4 : 1;
+    p += (r[p] == 0xFF) ? 3 : 1;
+    return p + 1; // + len byte
+}
+
+// zero-run-length code: nonzero bytes literal, 0x00 followed by a run count (1..255)
+static uint16_t zrleEncode(const uint8_t *in, uint16_t n, uint8_t *out, uint16_t room)
+{
+    uint16_t w = 0;
+    for (uint16_t i = 0; i < n;)
+    {
+        if (in[i])
+        {
+            if (w + 1 > room)
+                return 0xFFFF;
+            out[w++] = in[i++];
+            continue;
+        }
+        uint16_t j = i;
+        while (j < n && in[j] == 0 && j - i < 255)
+            j++;
+        if (w + 2 > room)
+            return 0xFFFF;
+        out[w++] = 0;
+        out[w++] = (uint8_t)(j - i);
+        i = j;
+    }
+    return w;
+}
+
+static bool zrleDecode(const uint8_t *in, uint16_t n, uint8_t *out, uint16_t outLen)
+{
+    uint16_t o = 0;
+    memset(out, 0, outLen);
+    for (uint16_t i = 0; i < n;)
+    {
+        if (in[i])
+        {
+            if (o >= outLen)
+                return false;
+            out[o++] = in[i++];
+        }
+        else
+        {
+            if (i + 1 >= n)
+                return false;
+            o += in[i + 1];
+            i += 2;
+            if (o > outLen)
+                return false;
+        }
+    }
+    return true;
+}
+
+void MlinkStreams::put(uint32_t key, const uint8_t *rec, uint16_t len, uint32_t now, MlinkStats &st)
+{
+    Ent *slot = nullptr, *freeE = nullptr, *oldIdle = nullptr, *oldPend = nullptr;
+    for (Ent &x : e)
+    {
+        if (x.used && x.key == key)
+        {
+            slot = &x;
+            break;
+        }
+        if (!x.used)
+        {
+            if (!freeE)
+                freeE = &x;
+        }
+        else if (!x.pending)
+        {
+            if (!oldIdle || x.t < oldIdle->t)
+                oldIdle = &x;
+        }
+        else if (!oldPend || x.t < oldPend->t)
+            oldPend = &x;
+    }
+    st.strIn++;
+    if (slot)
+    {
+        if (slot->pending)
+            st.strSuperseded++;
+    }
+    else
+    {
+        slot = freeE ? freeE : (oldIdle ? oldIdle : oldPend);
+        if (slot == oldPend && slot)
+            st.strEvicted++;
+        // new key in this slot: the receiver's versions belong to the old key
+        slot->ver = 0;
+        slot->baseVer = -1;
+        slot->sentFlag = false;
+    }
+    slot->used = true;
+    slot->pending = true;
+    slot->key = key;
+    slot->t = now; // age = time the newest copy waited before going on air
+    slot->len = (uint8_t)len;
+    memcpy(slot->rec, rec, len);
+}
+
+// size (and, with commit, bytes) of the chunk for this entry: delta when it is smaller and the base is safe to use
+uint16_t MlinkStreams::encode(Ent &x, uint8_t slot, uint8_t *out, uint16_t room, MlinkStats &st, bool commit)
+{
+    const uint16_t hl = mlinkRecordHdrLen(x.rec);
+    const uint8_t pl = x.rec[hl - 1];
+    const uint8_t *pay = x.rec + hl;
+    const uint8_t ver = (x.ver + 1) & 15;
+    const uint8_t back = (uint8_t)((ver - x.baseVer) & 15);
+    uint8_t tmp[MLINK_DELTA_MAXPL * 2 + 4];
+    uint16_t dsz = 0xFFFF;
+    if (deltaEnabled && x.baseVer >= 0 && pl <= MLINK_DELTA_MAXPL && back >= 1 && back < MLINK_DELTA_VERS)
+    {
+        uint8_t xr[MLINK_DELTA_MAXPL];
+        for (uint8_t i = 0; i < pl; i++)
+            xr[i] = pay[i] ^ (i < x.baseLen ? x.base[i] : 0);
+        uint8_t n = pl;
+        while (n && xr[n - 1] == 0)
+            n--; // trailing zeros are implied
+        uint16_t z = zrleEncode(xr, n, tmp + 2, sizeof(tmp) - 2);
+        if (z != 0xFFFF && z <= 255)
+        {
+            tmp[0] = (uint8_t)z;
+            tmp[1] = pl;
+            dsz = 2 + z;
+        }
+    }
+    const bool useDelta = dsz < x.len;
+    const uint16_t sz = 2 + (useDelta ? dsz : x.len);
+    if (!commit || sz > room)
+        return sz;
+    out[0] = MLINK_CHUNK_STREAM | slot;
+    out[1] = (uint8_t)((useDelta ? 0x80 : 0) | ((back & 7) << 4) | ver);
+    if (useDelta)
+        memcpy(out + 2, tmp, dsz);
+    else
+        memcpy(out + 2, x.rec, x.len);
+    x.ver = ver;
+    x.sentVer = ver;
+    x.sentLen = pl <= MLINK_DELTA_MAXPL ? pl : 0;
+    x.sentFlag = pl <= MLINK_DELTA_MAXPL;
+    if (x.sentFlag)
+        memcpy(x.sent, pay, pl);
+    if (useDelta)
+        st.strDelta++;
+    else
+        st.strFull++;
+    st.strBytes += sz;
+    st.strRawBytes += 1 + x.len;
+    return sz;
+}
+
+uint16_t MlinkStreams::fill(uint8_t *out, uint16_t max, uint32_t now, MlinkStats &st)
+{
+    uint16_t w = 0;
+    for (;;)
+    {
+        // oldest pending entry whose chunk still fits
+        int best = -1;
+        for (int i = 0; i < MLINK_STREAM_SLOTS; i++)
+        {
+            Ent &x = e[i];
+            if (!x.used || !x.pending || (best >= 0 && x.t >= e[best].t))
+                continue;
+            if (w + encode(x, i, nullptr, 0, st, false) <= max)
+                best = i;
+        }
+        if (best < 0)
+            return w;
+        Ent &b = e[best];
+        w += encode(b, best, out + w, max - w, st, true);
+        b.pending = false;
+        st.strSent++;
+        st.strAgeSumMs += now - b.t;
+    }
+}
+
+void MlinkStreams::onLastPacketAck(bool got)
+{
+    for (Ent &x : e)
+    {
+        if (!x.used || !x.sentFlag)
+            continue;
+        if (got)
+        {
+            x.baseVer = x.sentVer;
+            x.baseLen = x.sentLen;
+            memcpy(x.base, x.sent, x.sentLen);
+        }
+        x.sentFlag = false;
+    }
+}
+
+uint16_t MlinkStreams::pendingBytes() const
+{
+    uint16_t n = 0;
+    for (const Ent &x : e)
+        if (x.used && x.pending)
+            n += 2 + x.len;
+    return n;
+}
+
+uint16_t MlinkStreamRx::onChunk(const uint8_t *c, uint16_t avail, uint8_t *recOut, uint16_t &recLen, MlinkStats &st)
+{
+    recLen = 0;
+    if (avail < 3)
+        return 0;
+    const uint8_t slot = c[0] & 0x3F;
+    const uint8_t V = c[1];
+    const bool isDelta = V & 0x80;
+    const uint8_t ver = V & 15, back = (V >> 4) & 7;
+    if (slot >= MLINK_STREAM_SLOTS)
+        return 0;
+    Ver *ring = v[slot];
+    if (!isDelta)
+    {
+        uint16_t rl = mlinkRecordLen(c + 2, avail - 2);
+        if (!rl)
+            return 0;
+        memcpy(recOut, c + 2, rl);
+        recLen = rl;
+        // a full copy restarts the slot's history
+        for (uint8_t i = 0; i < MLINK_DELTA_VERS; i++)
+            ring[i].valid = false;
+        const uint16_t hl = mlinkRecordHdrLen(c + 2);
+        const uint8_t pl = c[2 + hl - 1];
+        if (pl <= MLINK_DELTA_MAXPL && hl <= sizeof(ring[0].hdr))
+        {
+            Ver &n = ring[0];
+            n.valid = true;
+            n.ver = ver;
+            n.hl = hl;
+            n.len = pl;
+            memcpy(n.hdr, c + 2, hl);
+            memcpy(n.data, c + 2 + hl, pl);
+            nextIns[slot] = 1;
+        }
+        return 2 + rl;
+    }
+    const uint8_t dlen = c[2];
+    if (avail < 4 + dlen)
+        return 0;
+    const uint8_t pl = c[3];
+    const uint8_t baseVer = (ver - back) & 15;
+    Ver *base = nullptr;
+    for (uint8_t i = 0; i < MLINK_DELTA_VERS; i++)
+        if (ring[i].valid && ring[i].ver == baseVer)
+            base = &ring[i];
+    if (!base || pl > MLINK_DELTA_MAXPL)
+    {
+        st.deltaMiss++;
+        return 4 + dlen;
+    }
+    uint8_t xr[MLINK_DELTA_MAXPL];
+    if (!zrleDecode(c + 4, dlen, xr, pl))
+    {
+        st.deltaMiss++;
+        return 4 + dlen;
+    }
+    Ver nv;
+    nv.valid = true;
+    nv.ver = ver;
+    nv.hl = base->hl;
+    nv.len = pl;
+    memcpy(nv.hdr, base->hdr, base->hl);
+    nv.hdr[nv.hl - 1] = pl;
+    for (uint8_t i = 0; i < pl; i++)
+        nv.data[i] = xr[i] ^ (i < base->len ? base->data[i] : 0);
+    memcpy(recOut, nv.hdr, nv.hl);
+    memcpy(recOut + nv.hl, nv.data, pl);
+    recLen = nv.hl + pl;
+    // store, replacing a stale copy of the same version first, else the oldest
+    uint8_t at = nextIns[slot] % MLINK_DELTA_VERS;
+    for (uint8_t i = 0; i < MLINK_DELTA_VERS; i++)
+        if (ring[i].valid && ring[i].ver == ver)
+            at = i;
+    if (&ring[at] == base)
+        at = (at + 1) % MLINK_DELTA_VERS; // never overwrite the base we just used
+    ring[at] = nv;
+    nextIns[slot] = at + 1;
+    return 4 + dlen;
+}
+

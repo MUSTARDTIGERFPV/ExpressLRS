@@ -24,6 +24,9 @@
 #include "rx-serial/SerialHoTT_TLM.h"
 #include "rx-serial/SerialScorpion_TLM.h"
 #include "rx-serial/SerialMavlink.h"
+#if defined(MLINK)
+#include "mlink_elrs.h"
+#endif
 #include "rx-serial/SerialTramp.h"
 #include "rx-serial/SerialSmartAudio.h"
 #include "rx-serial/SerialDisplayport.h"
@@ -128,6 +131,9 @@ uint32_t serialBaud;
 #endif
 
 SerialIO *serialIO = nullptr;
+// serialIO when it is a SerialMavlink, else nullptr. The TX can switch the protocol to MAVLink on a
+// receiver with no serial port (serialIO is then a SerialNOOP), so casting serialIO is not safe
+static SerialMavlink *serialMavlink = nullptr;
 
 #define SERIAL_PROTOCOL_RX Serial
 #define SERIAL1_PROTOCOL_RX Serial1
@@ -358,6 +364,13 @@ void SetRFLinkRate(uint8_t index, bool bindMode) // Set speed of RF link
     }
 
     OtaUpdateSerializers(smWideOr8ch, ModParams->PayloadLength);
+#if defined(MLINK)
+    if (OtaIsMlink)
+    {
+        MlinkInit(false);
+        MlinkSetAirParams(ModParams->sf >> 4, ModParams->cr, ModParams->PreambleLen, ModParams->PayloadLength);
+    }
+#endif
     DataUlReceiver.setMaxPackageIndex(ELRS_MSP_MAX_PACKAGES);
     DataDlSender.setMaxPackageIndex(OtaIsFullRes ? ELRS8_DATA_DL_MAX_PACKAGES : ELRS4_DATA_DL_MAX_PACKAGES);
 
@@ -474,6 +487,22 @@ bool ICACHE_RAM_ATTR HandleSendDataDl()
     WORD_ALIGNED_ATTR OTA_Packet_s otaPktGemini = {0};
     alreadyTLMresp = true;
     bool sendGeminiBuffer = false;
+
+#if defined(MLINK)
+    if (OtaIsMlink)
+    {
+        WORD_ALIGNED_ATTR uint8_t mpkt[RXBuffSize];
+        OTA_LinkStats_s ls;
+        LinkStatsToOta(&ls);
+        const uint8_t mlen = MlinkBuildDownlink(mpkt, (uint8_t *)&ls);
+        SX12XX_Radio_Number_t r = isDualRadio() ? Radio.GetStrongestReceivingRadio() : SX12XX_Radio_1;
+        if (config.GetForceTlmOff())
+            r = SX12XX_Radio_NONE;
+        Radio.TxLen = mlen;
+        Radio.TXnb(mpkt, false, mpkt, r);
+        return true;
+    }
+#endif
 
     bool tlmQueued = false;
     if (firmwareOptions.is_airport)
@@ -1104,8 +1133,17 @@ static bool ICACHE_RAM_ATTR ProcessRfPacket_SYNC(uint32_t const now, OTA_Sync_s 
     return false;
 }
 
+#if defined(BENCH_STATS)
+volatile uint32_t benchRxHwFail, benchRxCrcFail, benchRxMlinkOk, benchRxStdOk, benchRxLastLen;
+volatile uint32_t benchRxIrq, benchRxLenHist[9], benchRxEarly; // every RX_DONE, by length/8; early = skipped (LQ set)
+#endif
 bool ICACHE_RAM_ATTR ProcessRFPacket(SX12xxDriverCommon::rx_status const status)
 {
+#if defined(BENCH_STATS)
+    benchRxLastLen = Radio.RXdataLength;
+    if (status != SX12xxDriverCommon::SX12XX_RX_OK)
+        benchRxHwFail++;
+#endif
     if (status != SX12xxDriverCommon::SX12XX_RX_OK)
     {
         DBGVLN("HW CRC error");
@@ -1119,9 +1157,18 @@ bool ICACHE_RAM_ATTR ProcessRFPacket(SX12xxDriverCommon::rx_status const status)
     OTA_Packet_s * const otaPktPtr = (OTA_Packet_s * const)Radio.RXdataBuffer;
     OTA_Packet_s * const otaPktPtrSecond = (OTA_Packet_s * const)Radio.RXdataBufferSecond;
 
+#if defined(MLINK)
+    // MLINK: anything that is not a (padded) SYNC is an MLINK packet; SYNC keeps the OTA8 layout in its first 13 bytes
+    const bool isMlinkPkt = OtaIsMlink && (Radio.RXdataBuffer[0] & 0x03) != PACKET_TYPE_SYNC;
+    if (isMlinkPkt ? !MlinkCrcOk(Radio.RXdataBuffer, Radio.RXdataLength) : !OtaValidatePacketCrc(otaPktPtr))
+#else
     if (!OtaValidatePacketCrc(otaPktPtr))
+#endif
     {
         DBGVLN("CRC error");
+#if defined(BENCH_STATS)
+        benchRxCrcFail++;
+#endif
         #if defined(DEBUG_RX_SCOREBOARD)
             lastPacketCrcError = true;
         #endif
@@ -1133,7 +1180,15 @@ bool ICACHE_RAM_ATTR ProcessRFPacket(SX12xxDriverCommon::rx_status const status)
     // the TX's end of the period so telemetry is received by the TX in the correct period. For all others,
     // schedule TOCK to be PACKET_TO_TOCK_SLACK (us) after RX packet reception.
     int32_t slack = std::max(ExpressLRS_currAirRate_Modparams->interval - 2 * ExpressLRS_currAirRate_RFperfParams->TOA, (int32_t)PACKET_TO_TOCK_SLACK);
+#if defined(MLINK)
+    // variable-length packets end at different times: normalise to a max-length packet so the PFD sees the slot start
+    if (OtaIsMlink)
+        slack += (int32_t)MlinkToaUs(MlinkMaxLen()) - (int32_t)MlinkToaUs(Radio.RXdataLength);
+#endif
     PFDloop.extEvent(beginProcessing + slack);
+#if defined(BENCH_STATS) && defined(MLINK)
+    if (isMlinkPkt) benchRxMlinkOk++; else benchRxStdOk++;
+#endif
 
     doStartTimer = false;
     unsigned long now = millis();
@@ -1149,6 +1204,17 @@ bool ICACHE_RAM_ATTR ProcessRFPacket(SX12xxDriverCommon::rx_status const status)
         }
     }
 
+#if defined(MLINK)
+    if (isMlinkPkt)
+    {
+        Radio.hasSecondRadioGotData = false;
+        if ((Radio.RXdataBuffer[0] & 0x03) == PACKET_TYPE_RCDATA)
+            ProcessRfPacket_RC(otaPktPtr); // bytes 0..10 are an OTA8 RC block
+        if (connectionState == connected)
+            MlinkOnPacket(Radio.RXdataBuffer, Radio.RXdataLength);
+    }
+    else
+#endif
     switch (otaPktPtr->std.type)
     {
     case PACKET_TYPE_RCDATA: //Standard RC Data Packet
@@ -1210,8 +1276,15 @@ bool ICACHE_RAM_ATTR ProcessRFPacket(SX12xxDriverCommon::rx_status const status)
 
 bool ICACHE_RAM_ATTR RXdoneISR(SX12xxDriverCommon::rx_status const status)
 {
+#if defined(BENCH_STATS)
+    benchRxIrq++;
+    benchRxLenHist[Radio.RXdataLength / 8 < 8 ? Radio.RXdataLength / 8 : 8]++;
+#endif
     if (LQCalc.currentIsSet() && connectionState == connected)
     {
+#if defined(BENCH_STATS)
+        benchRxEarly++;
+#endif
         return false; // Already received a packet, do not run ProcessRFPacket() again.
     }
 
@@ -1253,9 +1326,9 @@ void DataUlReceiveComplete()
         break;
     case MSP_ELRS_MAVLINK_TLM: // 0xFD
         // raw mavlink data
-        if (config.GetSerialProtocol() == PROTOCOL_MAVLINK)
+        if (serialMavlink != nullptr)
         {
-            ((SerialMavlink *)serialIO)->forwardMessage(DataUlBuffer);
+            serialMavlink->forwardMessage(DataUlBuffer);
         }
         break;
     default:
@@ -1383,7 +1456,8 @@ static void setupSerial()
     }
     else if (mavlinkSerialOutput)
     {
-        serialIO = new SerialMavlink(SERIAL_PROTOCOL_TX, SERIAL_PROTOCOL_RX);
+        serialMavlink = new SerialMavlink(SERIAL_PROTOCOL_TX, SERIAL_PROTOCOL_RX);
+        serialIO = serialMavlink;
     }
     else if (config.GetSerialProtocol() == PROTOCOL_MSP_DISPLAYPORT)
     {
@@ -1533,6 +1607,7 @@ static void serialShutdown()
         Serial.end();
         delete serialIO;
         serialIO = nullptr;
+        serialMavlink = nullptr;
     }
 }
 
@@ -2102,6 +2177,30 @@ void loop()
 {
     unsigned long now = millis();
 
+#if defined(BENCH_STATS)
+    {
+        static uint32_t benchLast;
+        if (now - benchLast >= 1000)
+        {
+            benchLast = now;
+            SERIAL_PROTOCOL_TX.printf("#RX t=%lu cs=%d rate=%u lq=%u rssi=%d snr=%d proto=%u tlm=%u\n", now, (int)connectionState,
+                (unsigned)ExpressLRS_currAirRate_Modparams->index, linkStats.uplink_Link_quality, linkStats.uplink_RSSI_1,
+                linkStats.uplink_SNR, (unsigned)config.GetSerialProtocol(), (unsigned)ExpressLRS_currTlmDenom);
+            SERIAL_PROTOCOL_TX.printf("#RXD mlinkOk=%u stdOk=%u crcFail=%u hwFail=%u lastLen=%u pfd=%d\n", (unsigned)benchRxMlinkOk,
+                (unsigned)benchRxStdOk, (unsigned)benchRxCrcFail, (unsigned)benchRxHwFail, (unsigned)benchRxLastLen, (int)PfdPrevRawOffset);
+            SERIAL_PROTOCOL_TX.printf("#RXA rssi1=%d rssi2=%d ant=%u\n", (int)(int8_t)linkStats.uplink_RSSI_1, (int)(int8_t)linkStats.uplink_RSSI_2, (unsigned)linkStats.active_antenna);
+#if defined(MLINK)
+            if (mlinkEp)
+                SERIAL_PROTOCOL_TX.printf("#RXM fIn=%u fOut=%u fBad=%u strIn=%u strSent=%u sup=%u relIn=%u relOut=%u seg=%u retx=%u pTx=%u pRx=%u dMiss=%u relDropFull=%u txCum=%u rxCum=%u rxBm=%04x nextSeq=%u dup=%u\n", mlinkEp->st.framesIn, mlinkEp->st.framesOut, mlinkEp->st.framesBad, mlinkEp->st.strIn, mlinkEp->st.strSent, mlinkEp->st.strSuperseded, mlinkEp->st.relBytesIn, mlinkEp->st.relBytesOut, mlinkEp->st.segSent, mlinkEp->st.segRetx, mlinkEp->st.pktTx, mlinkEp->st.pktRx, mlinkEp->st.deltaMiss, mlinkEp->st.relDropFull, mlinkEp->st.dbgTxCum, mlinkEp->st.dbgRxCum, mlinkEp->st.dbgRxBm, mlinkEp->st.dbgNextSeq, mlinkEp->st.segDupRx);
+#endif
+            SERIAL_PROTOCOL_TX.printf("#RXH irq=%u early=%u len/8: %u %u %u %u %u %u %u %u %u nonce=%u fhss=%u\n", (unsigned)benchRxIrq, (unsigned)benchRxEarly,
+                (unsigned)benchRxLenHist[0], (unsigned)benchRxLenHist[1], (unsigned)benchRxLenHist[2], (unsigned)benchRxLenHist[3],
+                (unsigned)benchRxLenHist[4], (unsigned)benchRxLenHist[5], (unsigned)benchRxLenHist[6], (unsigned)benchRxLenHist[7],
+                (unsigned)benchRxLenHist[8], (unsigned)OtaNonce, (unsigned)FHSSgetCurrIndex());
+        }
+    }
+#endif
+
     if (DataUlReceiver.HasFinishedData())
     {
         DataUlReceiveComplete();
@@ -2165,7 +2264,7 @@ void loop()
         DataDlSender.SetDataToTransmit(DataDlBuffer, nextPlayloadSize);
     }
 
-    if (config.GetSerialProtocol() == PROTOCOL_MAVLINK && !DataDlSender.IsActive() && ((SerialMavlink *)serialIO)->GetNextPayload(&nextPlayloadSize, DataDlBuffer))
+    if (serialMavlink != nullptr && !DataDlSender.IsActive() && serialMavlink->GetNextPayload(&nextPlayloadSize, DataDlBuffer))
     {
         DataDlSender.SetDataToTransmit(DataDlBuffer, nextPlayloadSize);
     }
