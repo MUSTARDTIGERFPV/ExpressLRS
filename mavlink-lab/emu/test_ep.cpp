@@ -4,6 +4,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <algorithm>
+#include <new>
 #include <random>
 #include <vector>
 #include "../../src/lib/MLINK/mlink.h"
@@ -67,6 +68,9 @@ int main(int argc, char **argv)
     // receiver's held segments must drain once the consumer catches up. "var0" = same without segMax (expect STALL).
     const std::string mode = argc > 5 ? argv[5] : "";
     const bool var = mode.rfind("var", 0) == 0;
+    // "fw": the air answers every frame even when it missed the uplink (firmware frame mode)
+    // "reboot": the air endpoint restarts from zero mid-run (RX reboot); streams must recover via the delta reset request
+    const bool fwMode = mode.find("fw") != std::string::npos, reboot = mode.find("reboot") != std::string::npos;
     std::mt19937 rng(seed);
     std::uniform_real_distribution<double> u(0, 1);
     static MlinkEndpoint gnd(true), air(false);
@@ -82,6 +86,12 @@ int main(int argc, char **argv)
     for (uint32_t frame = 1; frame < 400000; frame++)
     {
         uint32_t now = frame * 30;
+        if (reboot && frame == 3000)
+        {
+            air.~MlinkEndpoint();
+            memset((void *)&air, 0, sizeof(air));
+            new (&air) MlinkEndpoint(false);
+        }
         // feed ~60 B/frame each way (2 kB/s) so the link is saturated but the reliable queues are not overrun
         size_t k = std::min<size_t>(60, airIn.size() - ai);
         air.ingress(airIn.data() + ai, k, now); ai += k;
@@ -103,6 +113,11 @@ int main(int argc, char **argv)
             air.onPacket(pkt, ul, now);
             if (getenv("DUMP") && frame < 4) printf("  air egress after: %u B\n", air.egressAvail());
             uint16_t dl = air.buildPacket(pkt, air.lastGrant, now);
+            if (u(rng) >= loss) gnd.onPacket(pkt, dl, now);
+        }
+        else if (fwMode)
+        {
+            uint16_t dl = air.buildPacket(pkt, 66, now);
             if (u(rng) >= loss) gnd.onPacket(pkt, dl, now);
         }
         uint16_t n;
@@ -139,6 +154,14 @@ int main(int argc, char **argv)
             return 1;
         }
     }
+    if (reboot)
+    {
+        // after the reboot the reliable lanes restart mid-stream (expected to differ); judge the streams only
+        bool okr = air.st.deltaMiss < 20 && air.st.framesOut > 1000;
+        printf("%s reboot loss %.2f seed %u: air after reboot: frames out %u, delta misses %u, ground base resets %u\n",
+               okr ? "OK" : "FAIL", loss, seed, air.st.framesOut, air.st.deltaMiss, gnd.st.deltaResets);
+        return okr ? 0 : 1;
+    }
     std::vector<Frame> a1, a2, g1, g2;
     frames(airIn, a1, true); frames(gndOut, a2, true);
     frames(gndIn, g1, true); frames(airOut, g2, true);
@@ -167,6 +190,9 @@ int main(int argc, char **argv)
                out.size(), in.size(), bad, s.strDelta, s.strFull, gnd.st.deltaMiss, s.strBytes, s.strRawBytes,
                s.strRawBytes ? (double)s.strBytes / s.strRawBytes : 0.0);
         if (bad) ok = false;
+        const MlinkStats &g = gnd.st;
+        printf("  streams gnd->air: delta %u full %u miss %u (air decoding the ground's streams)\n", g.strDelta, g.strFull,
+               air.st.deltaMiss);
     }
     printf("%s loss %.2f seed %u: reliable air->gnd %zu, gnd->air %zu frames; drops air %u gnd %u\n", ok ? "OK" : "FAIL", loss, seed,
            a1.size(), g1.size(), air.st.relDropFull, gnd.st.relDropFull);

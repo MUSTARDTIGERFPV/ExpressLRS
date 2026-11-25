@@ -46,6 +46,11 @@ public:
     void GetLastPacketStats();
     void CheckForSecondPacket();
 
+#if defined(MLINK_BENCH_BURST)
+    void BenchCwOn(SX12XX_Radio_Number_t r);   // CW on r's current frequency, PA on (other radio untouched)
+    void BenchCwOff(SX12XX_Radio_Number_t r);  // back to FS, r's PA off
+    void BenchSetPower(SX12XX_Radio_Number_t r, uint8_t raw); // raw SX1280 TX power 0..31 (-18..+13 dBm) on one radio
+#endif
 private:
     // constant used for no power change pending
     // must not be a valid power register value

@@ -146,6 +146,71 @@ struct Channel
     double kFactor = 4.0;          // Rician K (linear); <=0 disables fading
     double intfRate = 0, intfUs = 1500; // Poisson interference bursts per second, burst length
     double softDb = 0.6;
+    bool phyBer = false;            // --phy ber: SNR -> symbol errors -> per-block survival (length and CR aware)
+    int liDepth = 8;                // --lidepth: long-interleaving spread (symbols between a codeword's symbols)
+    double nfDb = 6, implDb = 2;    // receiver noise figure and implementation loss for --phy ber
+    static double qfunc(double x) { return 0.5 * erfc(x / sqrt(2.0)); }
+    // LoRa noncoherent symbol error rate in AWGN (Elshabrawy & Robert 2018)
+    static double loraSer(int sf, double snrDb)
+    {
+        double g = pow(10.0, snrDb / 10.0);
+        return qfunc(sqrt(2.0 * g * (double)(1u << sf)) - sqrt(1.386 * sf + 1.154));
+    }
+    // symbol-level decode of one packet: AWGN symbol errors at rate p + interference bursts, normal or long interleaving
+    bool symbolLevel(std::mt19937 &rng, const MlinkLora &lo, uint16_t len, double p) const
+    {
+        std::uniform_real_distribution<double> u(0, 1);
+        const double ts = (double)(1u << lo.sf) * 1e6 / (double)lo.bwHz;           // symbol time, us
+        const double preUs = (lo.preamble + (lo.sf <= 6 ? 6.25 : 4.25)) * ts;     // preamble + sync
+        const int nsym = (int)mlinkPayloadSymbols(lo, len);
+        static thread_local std::vector<char> bad;
+        bad.assign(nsym, 0);
+        if (intfRate > 0)
+        {
+            const double span = preUs + nsym * ts + intfUs;
+            std::poisson_distribution<int> pk(intfRate * span * 1e-6);
+            for (int k = pk(rng); k > 0; k--)
+            {
+                double s0 = u(rng) * span - intfUs, s1 = s0 + intfUs;            // burst, relative to packet start
+                if (s0 < preUs && s1 > 0)
+                    return false;                                                // preamble/sync hit: packet missed
+                int a = std::max(0, (int)((s0 - preUs) / ts)), b = std::min(nsym - 1, (int)((s1 - preUs) / ts));
+                for (int i = a; i <= b; i++) bad[i] = 1;
+            }
+        }
+        if (p > 0)
+            for (int i = 0; i < nsym; i++)
+                if (!bad[i] && u(rng) < p) bad[i] = 1;
+        // first block: 8 symbols at 4/8, normal interleaving, corrects 1
+        int nb0 = 0;
+        for (int i = 0; i < std::min(8, nsym); i++) nb0 += bad[i];
+        if (nb0 > 1) return false;
+        const int n = lo.cr + 4, tcorr = lo.cr >= 3 ? 1 : 0;
+        const int d = lo.longInterleave ? std::max(1, liDepth) : 1;
+        for (int g = 8; g < nsym; g += d * n)                                    // interleaving groups
+            for (int c = 0; c < d; c++)
+            {
+                int cnt = 0;
+                for (int j = 0; j < n; j++)
+                {
+                    int i = g + c + d * j;
+                    if (i < nsym) cnt += bad[i];
+                }
+                if (cnt > tcorr) return false;
+            }
+        return true;
+    }
+    // probability a packet of len bytes survives, given per-symbol error rate p
+    static double packetOk(const MlinkLora &lo, uint16_t len, double p)
+    {
+        uint32_t nsym = mlinkPayloadSymbols(lo, len); // includes the 8-symbol first block
+        int n = lo.cr + 4;
+        auto corr1 = [&](int k) { return pow(1 - p, k) + k * p * pow(1 - p, k - 1); }; // <= 1 bad symbol in k
+        double first = corr1(8);
+        double rest = nsym > 8 ? (double)(nsym - 8) / n : 0;
+        double blk = lo.cr >= 3 ? corr1(n) : pow(1 - p, n);
+        return first * pow(blk, rest);
+    }
     double rxPower(double t, bool down) const
     {
         double p = p0;
@@ -154,7 +219,8 @@ struct Channel
         return down ? p - asym : p;
     }
     // returns {success, snr margin seen (dB, noisy)}
-    std::pair<bool, double> packet(std::mt19937 &rng, double t, bool down, const Mode &m, uint32_t toaUs) const
+    std::pair<bool, double> packet(std::mt19937 &rng, double t, bool down, const Mode &m, uint32_t toaUs, uint16_t len = 0,
+                                   const MlinkLora *lop = nullptr) const
     {
         std::normal_distribution<double> n(0, 1);
         std::uniform_real_distribution<double> u(0, 1);
@@ -166,8 +232,18 @@ struct Channel
             fadeDb = 10 * log10(re * re + im * im + 1e-12);
         }
         double margin = rxPower(t, down) + fadeDb - m.sensDir(down);
-        bool ok = u(rng) < 1.0 / (1.0 + exp(-margin / softDb));
-        if (ok && intfRate > 0 && u(rng) < 1 - exp(-intfRate * (toaUs + intfUs) * 1e-6)) ok = false;
+        bool ok;
+        if (phyBer && len)
+        {
+            const MlinkLora lo = lop ? *lop : (down ? m.lora() : m.loraU());
+            double snr = rxPower(t, down) + fadeDb - (-174 + 10 * log10((double)lo.bwHz) + nfDb) - implDb;
+            ok = symbolLevel(rng, lo, len, loraSer(lo.sf, snr));
+        }
+        else
+        {
+            ok = u(rng) < 1.0 / (1.0 + exp(-margin / softDb));
+            if (ok && intfRate > 0 && u(rng) < 1 - exp(-intfRate * (toaUs + intfUs) * 1e-6)) ok = false;
+        }
         return {ok, margin + 0.5 * n(rng)};
     }
 };
@@ -186,6 +262,7 @@ struct Stats
     int switches = 0, resyncs = 0; double outage = 0;
     std::vector<int> modeFrames;
     uint64_t relDropAir = 0;
+    uint64_t pcrFastUp = 0, pcrFastDn = 0; // packets sent with the per-packet fast coding rate
 };
 
 static double pct(std::vector<double> v, double p)
@@ -195,6 +272,10 @@ static double pct(std::vector<double> v, double p)
     return v[std::min(v.size() - 1, (size_t)(p * v.size()))];
 }
 
+static bool pcrOn = false;
+static double pcrThr = 6;
+static int pcrFast = 1;
+
 int main(int argc, char **argv)
 {
     // ---------------- options
@@ -203,7 +284,7 @@ int main(int argc, char **argv)
     std::string capPath = "../captures/mp.bin", workload = "tel:30,cmd:20,param,mission", label;
     unsigned seed = 1;
     uint32_t turnUs = 1000, guardUs = 1500; // firmware frame mode: MLINK_TURN_US, MLINK_GUARD_US
-    int upShare = 50, relShare = 60, nParams = 1436, missionItems = 100;
+    int upShare = 50, relShare = 60, nParams = 1436, missionItems = 100, dupSpare = 0;
     bool delta = true, prioOn = true;
     // adaptation
     double adDownDb = 3, adUpDb = 9, adLqDown = 75, adHoldMs = 3000, adLqUp = 85; int adAnnounce = 8; double resyncS = 1.0;
@@ -253,11 +334,16 @@ int main(int argc, char **argv)
         }
         else if (a == "--asym") ch.asym = atof(nx().c_str());
         else if (a == "--kfactor") ch.kFactor = atof(nx().c_str());
+        else if (a == "--phy") ch.phyBer = nx() == "ber";
+        else if (a == "--pcr") { std::string s2 = nx(); sscanf(s2.c_str(), "%lf:%d", &pcrThr, &pcrFast); pcrOn = true; }
+        else if (a == "--impl") ch.implDb = atof(nx().c_str());
+        else if (a == "--lidepth") ch.liDepth = atoi(nx().c_str());
         else if (a == "--intf") { std::string s = nx(); sscanf(s.c_str(), "%lf:%lf", &ch.intfRate, &ch.intfUs); }
         else if (a == "--turn") turnUs = atoi(nx().c_str());
         else if (a == "--guard") guardUs = atoi(nx().c_str());
         else if (a == "--upshare") upShare = atoi(nx().c_str());
         else if (a == "--relshare") relShare = atoi(nx().c_str());
+        else if (a == "--dup") dupSpare = atoi(nx().c_str());
         else if (a == "--delta") delta = atoi(nx().c_str());
         else if (a == "--prio") prioOn = atoi(nx().c_str());
         else if (a == "--params") nParams = atoi(nx().c_str());
@@ -290,6 +376,7 @@ int main(int argc, char **argv)
     ground.setDelta(delta); air.setDelta(delta);
     ground.setPrio(prioOn); air.setPrio(prioOn);
     ground.pol.relSharePct = air.pol.relSharePct = relShare;
+    ground.pol.dupSpare = air.pol.dupSpare = dupSpare != 0;
     air.pol.flowGate = flowGateOn; ground.pol.flowGate = false;
     air.pol.flowHi = flowHi; air.pol.flowLo = flowLoOpt ? flowLoOpt : flowHi / 2;
     // guaranteed bodies: minimum over the ladder (a segment cut in one mode must be resendable in every mode)
@@ -455,6 +542,7 @@ int main(int argc, char **argv)
     double t = 0, end = 1e9;
     uint32_t frame = 0;
     // adaptation state
+    double gKnownUp = -99, aKnownDn = -99, prevDnMargin = -99; bool prevDnOk = false;
     std::vector<char> lqUp, lqDn; double lastUpRssi = -60, lastDnRssi = -60, nextEval = 0, holdUntil = 0; int badCnt = 0, goodCnt = 0;
     int pendSwitch = -1; int annLeft = 0;
     bool airGotAnn = false; double resyncUntil = -1;
@@ -600,28 +688,48 @@ int main(int argc, char **argv)
             upLen = thisUp; sendGrant = grant; grant = thisGrant;
             airGrantThis = airHasAnn ? airAnnGrant : gDef;
         }
+        MlinkLora loU = M.loraU();
+        if (pcrOn && gKnownUp >= pcrThr && pcrFast < loU.cr)
+        {
+            uint32_t win = M.toaU(upLen);
+            loU.cr = (uint8_t)pcrFast;
+            upLen = (uint16_t)std::min<uint32_t>(M.maxPkt, mlinkMaxPayload(loU, win));
+            S.pcrFastUp++;
+        }
         uint16_t ul = ground.buildPacket(pkt, upLen, nowMs, (uint8_t)sendGrant);
         // adaptation announcement rides in the uplink (modelled out of band: an extra byte's worth)
         bool upOk = false, downOk = false;
         double upMargin = 0, downMargin = 0;
         if (!inResync && airMode == cur)
         {
-            auto r = ch.packet(chRng, t, false, M, M.toaU(ul));
+            auto r = ch.packet(chRng, t, false, M, mlinkToaUs(loU, ul), ul, &loU);
             upOk = r.first; upMargin = r.second;
         }
         if (upOk && annLeft > 0) airGotAnn = true;
         if (upOk) air.onPacket(pkt, ul, nowMs);
+        if (upOk) aKnownDn = prevDnOk ? prevDnMargin : -99; // the uplink carries the ground's report of our last downlink
         // the air side transmits in its slot whether or not it heard this uplink when the slot is timer-scheduled
         // (fixed split: as the current firmware; plan=ann: slot known from the previous frame)
         const bool slotKnown = M.fixedSplit || planAnn;
         if (planAnn && !M.fixedSplit) { airHasAnn = upOk; airAnnGrant = upOk ? air.lastGrant : 0; }
         if (!inResync && airMode == cur && (upOk || slotKnown))
         {
-            uint16_t dl = air.buildPacket(pkt, planAnn && !M.fixedSplit ? airGrantThis : (M.fixedSplit ? grant : air.lastGrant), nowMs);
-            auto r = ch.packet(chRng, t, true, M, M.toa(dl));
+            uint16_t gD = planAnn && !M.fixedSplit ? airGrantThis : (M.fixedSplit ? grant : air.lastGrant);
+            MlinkLora loD = M.lora();
+            if (pcrOn && aKnownDn >= pcrThr && pcrFast < loD.cr)
+            {
+                uint32_t win = M.toa(gD);
+                loD.cr = (uint8_t)pcrFast;
+                gD = (uint16_t)std::min<uint32_t>(M.maxPkt, mlinkMaxPayload(loD, win));
+                S.pcrFastDn++;
+            }
+            uint16_t dl = air.buildPacket(pkt, gD, nowMs);
+            auto r = ch.packet(chRng, t, true, M, mlinkToaUs(loD, dl), dl, &loD);
             downOk = r.first; downMargin = r.second;
             if (downOk) { ground.onPacket(pkt, dl, nowMs); S.lastDown = t; }
+            if (downOk) gKnownUp = upOk ? upMargin : -99; // the downlink carries the air's report of this uplink
         }
+        prevDnOk = downOk; prevDnMargin = downMargin;
         if (t - S.lastDown > S.maxDownGap && t > 3) S.maxDownGap = t - S.lastDown;
         if (!upOk || !downOk) S.outage += 0; // reserved
         // ---- link adaptation, as the firmware's mlinkAutoRate(): every 100 ms, margin = min(last uplink RSSI, last
@@ -710,6 +818,7 @@ int main(int argc, char **argv)
     printf("\"mode_frac\":[");
     uint32_t tot = 0; for (int x : S.modeFrames) tot += x;
     for (size_t i = 0; i < S.modeFrames.size(); i++) printf("%s%.3f", i ? "," : "", tot ? (double)S.modeFrames[i] / tot : 0);
-    printf("],\"sens0\":%.1f}\n", ladder[0].sens());
+    printf("],\"pcr_up\":%llu,\"pcr_dn\":%llu,\"sens0\":%.1f}\n", (unsigned long long)S.pcrFastUp, (unsigned long long)S.pcrFastDn,
+           ladder[0].sens());
     return 0;
 }

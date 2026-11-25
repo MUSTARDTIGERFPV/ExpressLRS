@@ -1,0 +1,110 @@
+{"label": "cr47", "error": "no link at rate"}
+# cr46: rate 12 (SF7, 406 kHz), symbol 315 us, bursts on 100% of uplinks
+{"label": "cr46", "rate": 12, "burst_sym": 0, "burst_us": 0, "pct": 100, "lq_mean": 100.0, "uplinks": 120, "rx_ok": 118, "rx_crcfail": 0, "bursts": 0, "decode": 0.983}
+{"label": "cr46", "rate": 12, "burst_sym": 1, "burst_us": 315, "pct": 100, "lq_mean": 100.0, "uplinks": 120, "rx_ok": 118, "rx_crcfail": 0, "bursts": 118, "decode": 0.983}
+{"label": "cr46", "rate": 12, "burst_sym": 2, "burst_us": 630, "pct": 100, "lq_mean": 100.0, "uplinks": 120, "rx_ok": 118, "rx_crcfail": 0, "bursts": 118, "decode": 0.983}
+{"label": "cr46", "rate": 12, "burst_sym": 3, "burst_us": 945, "pct": 100, "lq_mean": 100.0, "uplinks": 120, "rx_ok": 118, "rx_crcfail": 1, "bursts": 118, "decode": 0.983}
+{"label": "cr46", "rate": 12, "burst_sym": 4, "burst_us": 1260, "pct": 100, "lq_mean": 100.0, "uplinks": 120, "rx_ok": 118, "rx_crcfail": 0, "bursts": 118, "decode": 0.983}
+{"label": "cr46", "rate": 12, "burst_sym": 6, "burst_us": 1890, "pct": 100, "lq_mean": 100.0, "uplinks": 120, "rx_ok": 119, "rx_crcfail": 0, "bursts": 119, "decode": 0.992}
+{"label": "cr46", "rate": 12, "burst_sym": 8, "burst_us": 2520, "pct": 100, "lq_mean": 100.0, "uplinks": 120, "rx_ok": 119, "rx_crcfail": 0, "bursts": 119, "decode": 0.992}
+{"label": "cr46", "rate": 12, "burst_sym": 12, "burst_us": 3780, "pct": 100, "lq_mean": 100.0, "uplinks": 120, "rx_ok": 119, "rx_crcfail": 1, "bursts": 119, "decode": 0.992}
+{"label": "cr46", "rate": 12, "burst_sym": 16, "burst_us": 5041, "pct": 100, "lq_mean": 100.0, "uplinks": 120, "rx_ok": 119, "rx_crcfail": 0, "bursts": 119, "decode": 0.992}
+{"label": "cr46", "rate": 12, "burst_sym": 24, "burst_us": 7561, "pct": 100, "lq_mean": 100.0, "uplinks": 110, "rx_ok": 119, "rx_crcfail": 0, "bursts": 109, "decode": 1.082}
+{"label": "cr46-chirp", "error": "no link at rate"}
+{"label": "cr46-chirp", "error": "no link at rate"}
+# reached rate 12 after 1 switch attempt(s)
+# cr46-chirp: rate 12 (SF7, 406 kHz), symbol 315 us, bursts on 100% of uplinks
+{"label": "cr46-chirp", "rate": 12, "burst_sym": 0, "burst_us": 0, "pct": 100, "lq_mean": 100.0, "uplinks": 120, "rx_ok": 118, "rx_crcfail": 0, "bursts": 0, "decode": 0.983}
+{"label": "cr46-chirp", "rate": 12, "burst_sym": 1, "burst_us": 315, "pct": 100, "lq_mean": 100.0, "uplinks": 120, "rx_ok": 118, "rx_crcfail": 0, "bursts": 118, "decode": 0.983}
+{"label": "cr46-chirp", "rate": 12, "burst_sym": 2, "burst_us": 630, "pct": 100, "lq_mean": 99.4, "uplinks": 120, "rx_ok": 116, "rx_crcfail": 2, "bursts": 118, "decode": 0.967}
+{"label": "cr46-chirp", "rate": 12, "burst_sym": 3, "burst_us": 945, "pct": 100, "lq_mean": 92.7, "uplinks": 120, "rx_ok": 116, "rx_crcfail": 12, "bursts": 119, "decode": 0.967}
+{"label": "cr46-chirp", "rate": 12, "burst_sym": 4, "burst_us": 1260, "pct": 100, "lq_mean": 80.2, "uplinks": 120, "rx_ok": 91, "rx_crcfail": 28, "bursts": 119, "decode": 0.758}
+{"label": "cr46-chirp", "rate": 12, "burst_sym": 6, "burst_us": 1890, "pct": 100, "lq_mean": 67.4, "uplinks": 120, "rx_ok": 75, "rx_crcfail": 44, "bursts": 119, "decode": 0.625}
+{"label": "cr46-chirp", "rate": 12, "burst_sym": 8, "burst_us": 2520, "pct": 100, "lq_mean": 62.6, "uplinks": 120, "rx_ok": 73, "rx_crcfail": 47, "bursts": 119, "decode": 0.608}
+{"label": "cr46-chirp", "rate": 12, "burst_sym": 12, "burst_us": 3780, "pct": 100, "lq_mean": 56.5, "uplinks": 120, "rx_ok": 67, "rx_crcfail": 52, "bursts": 119, "decode": 0.558}
+{"label": "cr46-chirp", "rate": 12, "burst_sym": 16, "burst_us": 5041, "pct": 100, "lq_mean": 55.2, "uplinks": 120, "rx_ok": 64, "rx_crcfail": 53, "bursts": 118, "decode": 0.533}
+{"label": "cr46-chirp", "rate": 12, "burst_sym": 24, "burst_us": 7561, "pct": 100, "lq_mean": 54.9, "uplinks": 120, "rx_ok": 62, "rx_crcfail": 56, "bursts": 118, "decode": 0.517}
+# reached rate 12 after 1 switch attempt(s)
+# cr47-chirp: rate 12 (SF7, 406 kHz), symbol 315 us, bursts on 100% of uplinks
+{"label": "cr47-chirp", "rate": 12, "burst_sym": 0, "burst_us": 0, "pct": 100, "lq_mean": 100.0, "uplinks": 120, "rx_ok": 118, "rx_crcfail": 0, "bursts": 0, "decode": 0.983}
+{"label": "cr47-chirp", "rate": 12, "burst_sym": 1, "burst_us": 315, "pct": 100, "lq_mean": 100.0, "uplinks": 120, "rx_ok": 118, "rx_crcfail": 0, "bursts": 118, "decode": 0.983}
+{"label": "cr47-chirp", "rate": 12, "burst_sym": 2, "burst_us": 630, "pct": 100, "lq_mean": 100.0, "uplinks": 120, "rx_ok": 118, "rx_crcfail": 0, "bursts": 118, "decode": 0.983}
+{"label": "cr47-chirp", "rate": 12, "burst_sym": 3, "burst_us": 945, "pct": 100, "lq_mean": 98.2, "uplinks": 120, "rx_ok": 113, "rx_crcfail": 6, "bursts": 119, "decode": 0.942}
+{"label": "cr47-chirp", "rate": 12, "burst_sym": 4, "burst_us": 1260, "pct": 100, "lq_mean": 91.0, "uplinks": 120, "rx_ok": 109, "rx_crcfail": 10, "bursts": 119, "decode": 0.908}
+{"label": "cr47-chirp", "rate": 12, "burst_sym": 6, "burst_us": 1890, "pct": 100, "lq_mean": 82.5, "uplinks": 120, "rx_ok": 91, "rx_crcfail": 28, "bursts": 119, "decode": 0.758}
+{"label": "cr47-chirp", "rate": 12, "burst_sym": 8, "burst_us": 2520, "pct": 100, "lq_mean": 66.6, "uplinks": 120, "rx_ok": 73, "rx_crcfail": 45, "bursts": 119, "decode": 0.608}
+{"label": "cr47-chirp", "rate": 12, "burst_sym": 12, "burst_us": 3780, "pct": 100, "lq_mean": 56.2, "uplinks": 120, "rx_ok": 63, "rx_crcfail": 55, "bursts": 119, "decode": 0.525}
+{"label": "cr47-chirp", "rate": 12, "burst_sym": 16, "burst_us": 5041, "pct": 100, "lq_mean": 57.7, "uplinks": 120, "rx_ok": 69, "rx_crcfail": 48, "bursts": 118, "decode": 0.575}
+{"label": "cr47-chirp", "rate": 12, "burst_sym": 24, "burst_us": 7561, "pct": 100, "lq_mean": 56.1, "uplinks": 120, "rx_ok": 68, "rx_crcfail": 50, "bursts": 118, "decode": 0.567}
+# reached rate 12 after 1 switch attempt(s)
+# li48-chirp: rate 12 (SF7, 406 kHz), symbol 315 us, bursts on 100% of uplinks
+{"label": "li48-chirp", "rate": 12, "burst_sym": 0, "burst_us": 0, "pct": 100, "lq_mean": 100.0, "uplinks": 120, "rx_ok": 119, "rx_crcfail": 0, "bursts": 0, "decode": 0.992}
+{"label": "li48-chirp", "rate": 12, "burst_sym": 1, "burst_us": 315, "pct": 100, "lq_mean": 100.0, "uplinks": 120, "rx_ok": 119, "rx_crcfail": 0, "bursts": 119, "decode": 0.992}
+{"label": "li48-chirp", "rate": 12, "burst_sym": 2, "burst_us": 630, "pct": 100, "lq_mean": 100.0, "uplinks": 120, "rx_ok": 119, "rx_crcfail": 0, "bursts": 119, "decode": 0.992}
+{"label": "li48-chirp", "rate": 12, "burst_sym": 3, "burst_us": 945, "pct": 100, "lq_mean": 100.0, "uplinks": 120, "rx_ok": 119, "rx_crcfail": 0, "bursts": 119, "decode": 0.992}
+{"label": "li48-chirp", "rate": 12, "burst_sym": 4, "burst_us": 1260, "pct": 100, "lq_mean": 98.5, "uplinks": 120, "rx_ok": 117, "rx_crcfail": 1, "bursts": 118, "decode": 0.975}
+{"label": "li48-chirp", "rate": 12, "burst_sym": 6, "burst_us": 1890, "pct": 100, "lq_mean": 98.8, "uplinks": 120, "rx_ok": 117, "rx_crcfail": 1, "bursts": 118, "decode": 0.975}
+{"label": "li48-chirp", "rate": 12, "burst_sym": 8, "burst_us": 2520, "pct": 100, "lq_mean": 99.1, "uplinks": 120, "rx_ok": 117, "rx_crcfail": 1, "bursts": 118, "decode": 0.975}
+{"label": "li48-chirp", "rate": 12, "burst_sym": 12, "burst_us": 3780, "pct": 100, "lq_mean": 94.3, "uplinks": 120, "rx_ok": 110, "rx_crcfail": 8, "bursts": 118, "decode": 0.917}
+{"label": "li48-chirp", "rate": 12, "burst_sym": 16, "burst_us": 5041, "pct": 100, "lq_mean": 92.5, "uplinks": 120, "rx_ok": 109, "rx_crcfail": 8, "bursts": 118, "decode": 0.908}
+{"label": "li48-chirp", "rate": 12, "burst_sym": 24, "burst_us": 7561, "pct": 100, "lq_mean": 86.3, "uplinks": 120, "rx_ok": 98, "rx_crcfail": 20, "bursts": 119, "decode": 0.817}
+# reached rate 12 after 1 switch attempt(s)
+# cr45-chirp: rate 12 (SF7, 406 kHz), symbol 315 us, bursts on 100% of uplinks
+{"label": "cr45-chirp", "rate": 12, "burst_sym": 0, "burst_us": 0, "pct": 100, "lq_mean": 100.0, "uplinks": 120, "rx_ok": 118, "rx_crcfail": 0, "bursts": 0, "decode": 0.983}
+{"label": "cr45-chirp", "rate": 12, "burst_sym": 1, "burst_us": 315, "pct": 100, "lq_mean": 100.0, "uplinks": 120, "rx_ok": 118, "rx_crcfail": 0, "bursts": 118, "decode": 0.983}
+{"label": "cr45-chirp", "rate": 12, "burst_sym": 2, "burst_us": 630, "pct": 100, "lq_mean": 93.9, "uplinks": 120, "rx_ok": 108, "rx_crcfail": 10, "bursts": 118, "decode": 0.9}
+{"label": "cr45-chirp", "rate": 12, "burst_sym": 3, "burst_us": 945, "pct": 100, "lq_mean": 79.2, "uplinks": 120, "rx_ok": 88, "rx_crcfail": 31, "bursts": 118, "decode": 0.733}
+{"label": "cr45-chirp", "rate": 12, "burst_sym": 4, "burst_us": 1260, "pct": 100, "lq_mean": 68.0, "uplinks": 120, "rx_ok": 77, "rx_crcfail": 42, "bursts": 119, "decode": 0.642}
+{"label": "cr45-chirp", "rate": 12, "burst_sym": 6, "burst_us": 1890, "pct": 100, "lq_mean": 57.6, "uplinks": 110, "rx_ok": 64, "rx_crcfail": 55, "bursts": 109, "decode": 0.582}
+{"label": "cr45-chirp", "rate": 12, "burst_sym": 8, "burst_us": 2520, "pct": 100, "lq_mean": 57.8, "uplinks": 120, "rx_ok": 72, "rx_crcfail": 47, "bursts": 119, "decode": 0.6}
+{"label": "cr45-chirp", "rate": 12, "burst_sym": 12, "burst_us": 3780, "pct": 100, "lq_mean": 55.6, "uplinks": 120, "rx_ok": 65, "rx_crcfail": 54, "bursts": 119, "decode": 0.542}
+{"label": "cr45-chirp", "rate": 12, "burst_sym": 16, "burst_us": 5041, "pct": 100, "lq_mean": 52.3, "uplinks": 120, "rx_ok": 54, "rx_crcfail": 66, "bursts": 119, "decode": 0.45}
+{"label": "cr45-chirp", "rate": 12, "burst_sym": 24, "burst_us": 7561, "pct": 100, "lq_mean": 49.4, "uplinks": 120, "rx_ok": 57, "rx_crcfail": 61, "bursts": 118, "decode": 0.475}
+# reached rate 12 after 1 switch attempt(s)
+# cr48-chirp: rate 12 (SF7, 406 kHz), symbol 315 us, bursts on 100% of uplinks
+{"label": "cr48-chirp", "rate": 12, "burst_sym": 0, "burst_us": 0, "pct": 100, "lq_mean": 100.0, "uplinks": 120, "rx_ok": 118, "rx_crcfail": 0, "bursts": 0, "decode": 0.983}
+{"label": "cr48-chirp", "rate": 12, "burst_sym": 1, "burst_us": 315, "pct": 100, "lq_mean": 100.0, "uplinks": 120, "rx_ok": 108, "rx_crcfail": 0, "bursts": 118, "decode": 0.9}
+{"label": "cr48-chirp", "rate": 12, "burst_sym": 2, "burst_us": 630, "pct": 100, "lq_mean": 100.0, "uplinks": 120, "rx_ok": 118, "rx_crcfail": 0, "bursts": 118, "decode": 0.983}
+{"label": "cr48-chirp", "rate": 12, "burst_sym": 3, "burst_us": 945, "pct": 100, "lq_mean": 98.8, "uplinks": 120, "rx_ok": 117, "rx_crcfail": 1, "bursts": 118, "decode": 0.975}
+{"label": "cr48-chirp", "rate": 12, "burst_sym": 4, "burst_us": 1260, "pct": 100, "lq_mean": 97.2, "uplinks": 120, "rx_ok": 114, "rx_crcfail": 4, "bursts": 118, "decode": 0.95}
+{"label": "cr48-chirp", "rate": 12, "burst_sym": 6, "burst_us": 1890, "pct": 100, "lq_mean": 87.7, "uplinks": 130, "rx_ok": 99, "rx_crcfail": 19, "bursts": 128, "decode": 0.762}
+{"label": "cr48-chirp", "rate": 12, "burst_sym": 8, "burst_us": 2520, "pct": 100, "lq_mean": 73.4, "uplinks": 120, "rx_ok": 83, "rx_crcfail": 36, "bursts": 118, "decode": 0.692}
+{"label": "cr48-chirp", "rate": 12, "burst_sym": 12, "burst_us": 3780, "pct": 100, "lq_mean": 61.6, "uplinks": 120, "rx_ok": 78, "rx_crcfail": 40, "bursts": 119, "decode": 0.65}
+{"label": "cr48-chirp", "rate": 12, "burst_sym": 16, "burst_us": 5041, "pct": 100, "lq_mean": 51.9, "uplinks": 120, "rx_ok": 64, "rx_crcfail": 55, "bursts": 119, "decode": 0.533}
+{"label": "cr48-chirp", "rate": 12, "burst_sym": 24, "burst_us": 7561, "pct": 100, "lq_mean": 60.7, "uplinks": 120, "rx_ok": 67, "rx_crcfail": 52, "bursts": 119, "decode": 0.558}
+# reached rate 12 after 1 switch attempt(s)
+# li48-lowlink-chirp: rate 12 (SF7, 406 kHz), symbol 315 us, bursts on 100% of uplinks
+{"label": "li48-lowlink-chirp", "rate": 12, "burst_sym": 0, "burst_us": 0, "pct": 100, "lq_mean": 100.0, "uplinks": 120, "rx_ok": 119, "rx_crcfail": 0, "bursts": 0, "decode": 0.992}
+{"label": "li48-lowlink-chirp", "rate": 12, "burst_sym": 1, "burst_us": 315, "pct": 100, "lq_mean": 100.0, "uplinks": 120, "rx_ok": 129, "rx_crcfail": 0, "bursts": 119, "decode": 1.075}
+{"label": "li48-lowlink-chirp", "rate": 12, "burst_sym": 2, "burst_us": 630, "pct": 100, "lq_mean": 93.0, "uplinks": 120, "rx_ok": 111, "rx_crcfail": 1, "bursts": 119, "decode": 0.925}
+{"label": "li48-lowlink-chirp", "rate": 12, "burst_sym": 3, "burst_us": 945, "pct": 100, "lq_mean": 95.2, "uplinks": 120, "rx_ok": 113, "rx_crcfail": 0, "bursts": 119, "decode": 0.942}
+{"label": "li48-lowlink-chirp", "rate": 12, "burst_sym": 4, "burst_us": 1260, "pct": 100, "lq_mean": 96.6, "uplinks": 120, "rx_ok": 115, "rx_crcfail": 0, "bursts": 119, "decode": 0.958}
+{"label": "li48-lowlink-chirp", "rate": 12, "burst_sym": 6, "burst_us": 1890, "pct": 100, "lq_mean": 44.9, "uplinks": 120, "rx_ok": 40, "rx_crcfail": 72, "bursts": 119, "decode": 0.333}
+{"label": "li48-lowlink-chirp", "rate": 12, "burst_sym": 8, "burst_us": 2520, "pct": 100, "lq_mean": 9.1, "uplinks": 120, "rx_ok": 3, "rx_crcfail": 64, "bursts": 118, "decode": 0.025}
+{"label": "li48-lowlink-chirp", "rate": 12, "burst_sym": 12, "burst_us": 3780, "pct": 100, "lq_mean": 0.0, "uplinks": 120, "rx_ok": 0, "rx_crcfail": 0, "bursts": 118, "decode": 0.0}
+{"label": "li48-lowlink-chirp", "rate": 12, "burst_sym": 16, "burst_us": 5041, "pct": 100, "lq_mean": 0.0, "uplinks": 120, "rx_ok": 0, "rx_crcfail": 0, "bursts": 118, "decode": 0.0}
+{"label": "li48-lowlink-chirp", "rate": 12, "burst_sym": 24, "burst_us": 7561, "pct": 100, "lq_mean": 0.0, "uplinks": 120, "rx_ok": 0, "rx_crcfail": 0, "bursts": 118, "decode": 0.0}
+# reached rate 12 after 1 switch attempt(s)
+# cr48-lowlink-chirp: rate 12 (SF7, 406 kHz), symbol 315 us, bursts on 100% of uplinks
+{"label": "cr48-lowlink-chirp", "rate": 12, "burst_sym": 0, "burst_us": 0, "pct": 100, "lq_mean": 100.0, "uplinks": 120, "rx_ok": 119, "rx_crcfail": 0, "bursts": 0, "decode": 0.992}
+{"label": "cr48-lowlink-chirp", "rate": 12, "burst_sym": 1, "burst_us": 315, "pct": 100, "lq_mean": 98.2, "uplinks": 120, "rx_ok": 118, "rx_crcfail": 1, "bursts": 120, "decode": 0.983}
+{"label": "cr48-lowlink-chirp", "rate": 12, "burst_sym": 2, "burst_us": 630, "pct": 100, "lq_mean": 54.4, "uplinks": 120, "rx_ok": 46, "rx_crcfail": 71, "bursts": 119, "decode": 0.383}
+{"label": "cr48-lowlink-chirp", "rate": 12, "burst_sym": 3, "burst_us": 945, "pct": 100, "lq_mean": 18.7, "uplinks": 120, "rx_ok": 16, "rx_crcfail": 103, "bursts": 119, "decode": 0.133}
+{"label": "cr48-lowlink-chirp", "rate": 12, "burst_sym": 4, "burst_us": 1260, "pct": 100, "lq_mean": 7.3, "uplinks": 120, "rx_ok": 3, "rx_crcfail": 110, "bursts": 118, "decode": 0.025}
+{"label": "cr48-lowlink-chirp", "rate": 12, "burst_sym": 6, "burst_us": 1890, "pct": 100, "lq_mean": 0.0, "uplinks": 130, "rx_ok": 0, "rx_crcfail": 0, "bursts": 128, "decode": 0.0}
+{"label": "cr48-lowlink-chirp", "rate": 12, "burst_sym": 8, "burst_us": 2520, "pct": 100, "lq_mean": 0.0, "uplinks": 120, "rx_ok": 0, "rx_crcfail": 0, "bursts": 118, "decode": 0.0}
+{"label": "cr48-lowlink-chirp", "rate": 12, "burst_sym": 12, "burst_us": 3780, "pct": 100, "lq_mean": 0.0, "uplinks": 120, "rx_ok": 0, "rx_crcfail": 0, "bursts": 118, "decode": 0.0}
+{"label": "cr48-lowlink-chirp", "rate": 12, "burst_sym": 16, "burst_us": 5041, "pct": 100, "lq_mean": 0.0, "uplinks": 120, "rx_ok": 0, "rx_crcfail": 0, "bursts": 117, "decode": 0.0}
+{"label": "cr48-lowlink-chirp", "rate": 12, "burst_sym": 24, "burst_us": 7561, "pct": 100, "lq_mean": 0.0, "uplinks": 120, "rx_ok": 0, "rx_crcfail": 0, "bursts": 118, "decode": 0.0}
+# reached rate 12 after 1 switch attempt(s)
+# cr47-lowlink-chirp: rate 12 (SF7, 406 kHz), symbol 315 us, bursts on 100% of uplinks
+{"label": "cr47-lowlink-chirp", "rate": 12, "burst_sym": 0, "burst_us": 0, "pct": 100, "lq_mean": 100.0, "uplinks": 120, "rx_ok": 119, "rx_crcfail": 0, "bursts": 0, "decode": 0.992}
+{"label": "cr47-lowlink-chirp", "rate": 12, "burst_sym": 1, "burst_us": 315, "pct": 100, "lq_mean": 85.6, "uplinks": 120, "rx_ok": 98, "rx_crcfail": 20, "bursts": 119, "decode": 0.817}
+{"label": "cr47-lowlink-chirp", "rate": 12, "burst_sym": 2, "burst_us": 630, "pct": 100, "lq_mean": 37.5, "uplinks": 120, "rx_ok": 32, "rx_crcfail": 83, "bursts": 119, "decode": 0.267}
+{"label": "cr47-lowlink-chirp", "rate": 12, "burst_sym": 3, "burst_us": 945, "pct": 100, "lq_mean": 5.1, "uplinks": 120, "rx_ok": 0, "rx_crcfail": 31, "bursts": 119, "decode": 0.0}
+{"label": "cr47-lowlink-chirp", "rate": 12, "burst_sym": 4, "burst_us": 1260, "pct": 100, "lq_mean": 0.0, "uplinks": 110, "rx_ok": 0, "rx_crcfail": 0, "bursts": 109, "decode": 0.0}
+{"label": "cr47-lowlink-chirp", "rate": 12, "burst_sym": 6, "burst_us": 1890, "pct": 100, "lq_mean": 0.0, "uplinks": 120, "rx_ok": 0, "rx_crcfail": 0, "bursts": 118, "decode": 0.0}
+{"label": "cr47-lowlink-chirp", "rate": 12, "burst_sym": 8, "burst_us": 2520, "pct": 100, "lq_mean": 0.0, "uplinks": 120, "rx_ok": 0, "rx_crcfail": 0, "bursts": 118, "decode": 0.0}
+{"label": "cr47-lowlink-chirp", "rate": 12, "burst_sym": 12, "burst_us": 3780, "pct": 100, "lq_mean": 0.0, "uplinks": 120, "rx_ok": 0, "rx_crcfail": 0, "bursts": 118, "decode": 0.0}
+{"label": "cr47-lowlink-chirp", "rate": 12, "burst_sym": 16, "burst_us": 5041, "pct": 100, "lq_mean": 0.0, "uplinks": 120, "rx_ok": 0, "rx_crcfail": 0, "bursts": 118, "decode": 0.0}
+{"label": "cr47-lowlink-chirp", "rate": 12, "burst_sym": 24, "burst_us": 7561, "pct": 100, "lq_mean": 0.0, "uplinks": 120, "rx_ok": 0, "rx_crcfail": 0, "bursts": 119, "decode": 0.0}

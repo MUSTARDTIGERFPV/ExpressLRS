@@ -291,6 +291,23 @@ uint16_t MlinkRelTx::fill(uint8_t *out, uint16_t max, uint32_t stamp, MlinkStats
     return w;
 }
 
+uint16_t MlinkRelTx::fillDup(uint8_t *out, uint16_t max, uint32_t stamp, MlinkStats &st)
+{
+    uint16_t w = 0;
+    for (uint8_t k = 1; k <= MLINK_WINDOW; k++)
+    {
+        Seg &s = win[(uint8_t)(nextSeq + MLINK_SEQ_MOD - k) % MLINK_WINDOW]; // newest first
+        if (!s.used || s.stamp == stamp || w + 2 + s.len > max)
+            continue;
+        out[w++] = (s.bulk ? MLINK_CHUNK_SEG_LO : MLINK_CHUNK_SEG) | s.seq;
+        out[w++] = s.len;
+        memcpy(out + w, s.data, s.len);
+        w += s.len;
+        st.segDupSent++;
+    }
+    return w;
+}
+
 void MlinkRelTx::onAck(uint8_t cum, uint16_t bitmap, uint32_t covered)
 {
     for (Seg &s : win)
@@ -563,6 +580,15 @@ uint16_t MlinkStreams::fill(uint8_t *out, uint16_t max, uint32_t now, MlinkStats
     }
 }
 
+void MlinkStreams::resetBases()
+{
+    for (Ent &x : e)
+    {
+        x.baseVer = -1;
+        x.sentFlag = false;
+    }
+}
+
 void MlinkStreams::onLastPacketAck(bool got)
 {
     for (Ent &x : e)
@@ -602,6 +628,10 @@ uint16_t MlinkStreamRx::onChunk(const uint8_t *c, uint16_t avail, uint8_t *recOu
     Ver *ring = v[slot];
     if (!isDelta)
     {
+        st.dbgFullRx++;
+    }
+    if (!isDelta)
+    {
         uint16_t rl = mlinkRecordLen(c + 2, avail - 2);
         if (!rl)
             return 0;
@@ -634,8 +664,13 @@ uint16_t MlinkStreamRx::onChunk(const uint8_t *c, uint16_t avail, uint8_t *recOu
     for (uint8_t i = 0; i < MLINK_DELTA_VERS; i++)
         if (ring[i].valid && ring[i].ver == baseVer)
             base = &ring[i];
+    st.dbgDeltaRx++;
     if (!base || pl > MLINK_DELTA_MAXPL)
     {
+        uint32_t rv = 0;
+        for (uint8_t i = 0; i < MLINK_DELTA_VERS; i++)
+            rv = (rv << 4) | (ring[i].valid ? ring[i].ver : 0xF);
+        st.dbgMissInfo = ((uint32_t)slot << 24) | ((uint32_t)ver << 20) | ((uint32_t)back << 16) | rv;
         st.deltaMiss++;
         return 4 + dlen;
     }
@@ -683,14 +718,20 @@ void MlinkEndpoint::ingress(const uint8_t *d, uint32_t n, uint32_t now)
         if (f[0] == 0xFD && f[7] == 76 && f[8] == 0 && f[9] == 0 && f[1] >= 32 && f[10 + 31] == 68)
         {
             const uint16_t cmd = f[10 + 28] | (f[10 + 29] << 8);
-            if (cmd == 31010 || cmd == 31011)
+            if (cmd == 31010 || cmd == 31011 || cmd == 31012)
             {
-                float p1;
+                float p1, p2;
                 memcpy(&p1, f + 10, 4);
+                memcpy(&p2, f + 14, 4);
                 if (cmd == 31010)
                     localRateCmd = (int16_t)p1;
-                else
+                else if (cmd == 31011)
                     localLossCmd = (int8_t)(p1 < 0 ? 0 : p1 > 100 ? 100 : p1);
+                else
+                {
+                    localBurstPct = (int8_t)(p2 < 0 ? 0 : p2 > 100 ? 100 : p2);
+                    localBurstUs = (int32_t)(p1 < 0 ? 0 : p1);
+                }
                 return; // ours, not the FC's
             }
         }
@@ -720,8 +761,18 @@ uint16_t MlinkEndpoint::buildPacket(uint8_t *pkt, uint16_t maxLen, uint32_t now,
         pkt[h++] = grantOut;
     st.dbgTxCum = cum;
     st.dbgNextSeq = relTx.nextSeqNo();
-    pkt[h++] = cum | (rxSinceTx ? 0x80 : 0); // bit 7: "I received your last packet" (streams delta bases)
+    // bit 7: "I received your last packet" (confirms its stream versions as delta bases)
+    // bit 6: "I missed a delta": the peer drops its bases and sends full copies
+    if (st.deltaMiss != lastMissSeen)
+    {
+        lastMissSeen = st.deltaMiss;
+        deltaResetReq = true;
+    }
+    pkt[h++] = cum | (rxSinceTx ? 0x80 : 0) | (deltaResetReq ? 0x40 : 0);
     rxSinceTx = false;
+    deltaResetReq = false;
+    // only the packet built just before this one can be confirmed: anything still waiting was never acked
+    streams.onLastPacketAck(false);
     pkt[h++] = bm & 0xFF;
     pkt[h++] = bm >> 8;
     if (!ground)
@@ -765,6 +816,8 @@ uint16_t MlinkEndpoint::buildPacket(uint8_t *pkt, uint16_t maxLen, uint32_t now,
         uint16_t r = relTx.fill(b + w, body - w, stamp, st); w += r; wRel += r;
         uint16_t s = streams.fill(b + w, body - w, now, st); w += s; wStr += s;
     }
+    if (pol.dupSpare && body > w + 3)
+        w += relTx.fillDup(b + w, body - w, stamp, st);
     if (relWaiting && strWaiting)
     {
         shareRel = shareRel - (shareRel >> 4) + wRel * 16u;
@@ -811,7 +864,18 @@ void MlinkEndpoint::onPacket(const uint8_t *pkt, uint16_t len, uint32_t now)
     if (!ground)
         lastGrant = pkt[h++];
     uint8_t cum = pkt[h++];
+    if (cum & 0x80)
+        st.dbgAckBits++;
     streams.onLastPacketAck(cum & 0x80);
+#if !defined(MLINK_TEST_NO_DELTA_RESET)
+    if (cum & 0x40)
+#else
+    if (false)
+#endif
+    {
+        streams.resetBases();
+        st.deltaResets++;
+    }
     cum &= 0x3F;
     rxSinceTx = true;
     uint16_t bm = pkt[h] | (pkt[h + 1] << 8);
