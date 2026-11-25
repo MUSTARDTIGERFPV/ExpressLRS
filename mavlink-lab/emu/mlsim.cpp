@@ -113,13 +113,23 @@ struct Mode
     uint16_t maxPkt = 66;
     bool fixedSplit = false;
     int upSlotPct = 50;        // fixed split: uplink slot share of the frame
+    int usf = 0, ucr = 0; uint32_t ubw = 0; // uplink modulation if different (0 = same as the downlink)
     MlinkLora lora() const { return MlinkLora{MlinkChip::SX128x, (uint8_t)sf, bw, (uint8_t)cr, li, 12, true, false}; }
-    double sens() const
+    MlinkLora loraU() const
+    {
+        return MlinkLora{MlinkChip::SX128x, (uint8_t)(usf ? usf : sf), ubw ? ubw : bw, (uint8_t)(ucr ? ucr : cr), li, 12, true, false};
+    }
+    static double sensOf(int sf_, uint32_t bw_, int cr_)
     {
         static const double cg[5] = {0, 0, 1.0, 1.5, 2.0};
-        return -174 + 10 * log10((double)bw) + 6 + SNRMIN[sf] + 3 - cg[cr];
+        return -174 + 10 * log10((double)bw_) + 6 + SNRMIN[sf_] + 3 - cg[cr_];
     }
-    uint32_t toa(uint16_t len) const { return mlinkToaUs(lora(), len); }
+    double sens() const { return sensOf(sf, bw, cr); }                         // downlink
+    double sensU() const { return sensOf(usf ? usf : sf, ubw ? ubw : bw, ucr ? ucr : cr); }
+    double sensDir(bool down) const { return down ? sens() : sensU(); }
+    double sensLink() const { return std::max(sens(), sensU()); }             // the weaker end, for adaptation
+    uint32_t toa(uint16_t len) const { return mlinkToaUs(lora(), len); }      // downlink
+    uint32_t toaU(uint16_t len) const { return mlinkToaUs(loraU(), len); }    // uplink
     std::string name() const
     {
         char b[96];
@@ -155,7 +165,7 @@ struct Channel
             double re = los + sc * n(rng), im = sc * n(rng);
             fadeDb = 10 * log10(re * re + im * im + 1e-12);
         }
-        double margin = rxPower(t, down) + fadeDb - m.sens();
+        double margin = rxPower(t, down) + fadeDb - m.sensDir(down);
         bool ok = u(rng) < 1.0 / (1.0 + exp(-margin / softDb));
         if (ok && intfRate > 0 && u(rng) < 1 - exp(-intfRate * (toaUs + intfUs) * 1e-6)) ok = false;
         return {ok, margin + 0.5 * n(rng)};
@@ -168,7 +178,7 @@ struct Stats
 {
     std::vector<double> attAge, posAge, rtt;       // freshness samples (ms), command RTT (ms)
     int cmdSent = 0, cmdLost = 0;
-    double paramStart = -1, paramDone = -1; int paramGot = 0, paramTotal = 0, paramRereq = 0;
+    double paramStart = -1, paramDone = -1; int paramGot = 0, paramTotal = 0, paramRereq = 0, paramCum = 0;
     double missionStart = -1, missionDone = -1;
     uint32_t streamIn = 0, streamOut = 0;
     std::map<uint32_t, int> inBy, outBy;
@@ -192,9 +202,9 @@ int main(int argc, char **argv)
     Channel ch;
     std::string capPath = "../captures/mp.bin", workload = "tel:30,cmd:20,param,mission", label;
     unsigned seed = 1;
-    uint32_t turnUs = 1000, guardUs = 700; // firmware frame mode: MLINK_TURN_US, MLINK_GUARD_US
+    uint32_t turnUs = 1000, guardUs = 1500; // firmware frame mode: MLINK_TURN_US, MLINK_GUARD_US
     int upShare = 50, relShare = 60, nParams = 1436, missionItems = 100;
-    bool delta = true;
+    bool delta = true, prioOn = true;
     // adaptation
     double adDownDb = 3, adUpDb = 9, adLqDown = 75, adHoldMs = 3000, adLqUp = 85; int adAnnounce = 8; double resyncS = 1.0;
     int startMode = 0;
@@ -226,6 +236,7 @@ int main(int argc, char **argv)
                 else if (K == "li") m.li = atoi(v); else if (K == "frame") m.frameUs = atoi(v); else if (K == "maxpkt") m.maxPkt = atoi(v);
                 else if (K == "split") m.fixedSplit = std::string(v) == "fixed";
                 else if (K == "upslot") m.upSlotPct = atoi(v);
+                else if (K == "usf") m.usf = atoi(v); else if (K == "ubw") m.ubw = atoi(v); else if (K == "ucr") m.ucr = atoi(v);
             }
             ladder.push_back(m);
         }
@@ -248,6 +259,7 @@ int main(int argc, char **argv)
         else if (a == "--upshare") upShare = atoi(nx().c_str());
         else if (a == "--relshare") relShare = atoi(nx().c_str());
         else if (a == "--delta") delta = atoi(nx().c_str());
+        else if (a == "--prio") prioOn = atoi(nx().c_str());
         else if (a == "--params") nParams = atoi(nx().c_str());
         else if (a == "--adapt") { std::string s = nx(); sscanf(s.c_str(), "%lf:%lf:%lf:%lf:%d:%lf", &adDownDb, &adUpDb, &adLqDown, &adHoldMs, &adAnnounce, &adLqUp); }
         else if (a == "--resync") resyncS = atof(nx().c_str());
@@ -276,6 +288,7 @@ int main(int argc, char **argv)
     // ---------------- endpoints
     static MlinkEndpoint ground(true), air(false);
     ground.setDelta(delta); air.setDelta(delta);
+    ground.setPrio(prioOn); air.setPrio(prioOn);
     ground.pol.relSharePct = air.pol.relSharePct = relShare;
     air.pol.flowGate = flowGateOn; ground.pol.flowGate = false;
     air.pol.flowHi = flowHi; air.pol.flowLo = flowLoOpt ? flowLoOpt : flowHi / 2;
@@ -286,14 +299,14 @@ int main(int argc, char **argv)
             uint32_t upSlot = m.frameUs * m.upSlotPct / 100, dnSlot = m.frameUs - upSlot;
             budget = upSlot - turnUs - guardUs;
             upMin = ground.headerLen() + 2;
-            capShared = std::min<uint32_t>(m.maxPkt, mlinkMaxPayload(m.lora(), budget));
+            capShared = std::min<uint32_t>(m.maxPkt, mlinkMaxPayload(m.loraU(), budget));
             grantMin = std::min<uint32_t>(m.maxPkt, mlinkMaxPayload(m.lora(), dnSlot - turnUs - guardUs));
             return;
         }
         budget = m.frameUs - 2 * turnUs - guardUs;
         upMin = ground.headerLen() + 2;
-        capShared = std::min<uint32_t>(std::max<uint32_t>(mlinkMaxPayload(m.lora(), budget * upShare / 100), upMin), m.maxPkt);
-        grantMin = std::min<uint32_t>(std::min<uint32_t>(mlinkMaxPayload(m.lora(), budget - m.toa(capShared)), 255), m.maxPkt);
+        capShared = std::min<uint32_t>(std::max<uint32_t>(mlinkMaxPayload(m.loraU(), budget * upShare / 100), upMin), m.maxPkt);
+        grantMin = std::min<uint32_t>(std::min<uint32_t>(mlinkMaxPayload(m.lora(), budget - m.toaU(capShared)), 255), m.maxPkt);
     };
     {
         uint16_t gs = 255, as = 255;
@@ -415,7 +428,7 @@ int main(int argc, char **argv)
         if (id == 22 && S.paramStart >= 0 && S.paramDone < 0)
         {
             uint16_t ix = rd<uint16_t>(pl, len, 6);
-            if (ix < gotParam.size() && !gotParam[ix]) { gotParam[ix] = true; S.paramGot++; gcsParamLast = t; }
+            if (ix < gotParam.size() && !gotParam[ix]) { gotParam[ix] = true; S.paramGot++; S.paramCum++; gcsParamLast = t; }
             if (S.paramGot == nParams) S.paramDone = t;
         }
         else if (id == 77)
@@ -500,6 +513,14 @@ int main(int argc, char **argv)
                     toGnd(gcs.frame(76, p, 33), t); cmdOut[cmdTag++] = t; S.cmdSent++; nextCmd = t + 1.0;
                 }
                 for (auto it = cmdOut.begin(); it != cmdOut.end();) if (t - it->second > 3) { S.cmdLost++; it = cmdOut.erase(it); } else ++it;
+                if (S.paramDone >= 0) gcsSendParamList(t); // keep the bulk lane busy
+                else if (t - gcsParamLast > 1.5)
+                {
+                    int n = 0;
+                    for (int i = 0; i < nParams && n < 20; i++)
+                        if (!gotParam[i]) { uint8_t p[20] = {0}; int16_t ix = i; memcpy(p, &ix, 2); p[2] = 1; p[3] = 1; toGnd(gcs.frame(20, p, 20), t); n++; S.paramRereq++; }
+                    gcsParamLast = t;
+                }
                 if (t >= mixedEnd) next();
             }
             else next();
@@ -559,10 +580,10 @@ int main(int argc, char **argv)
             if (own)
             {
                 uint32_t want = upMin + own + 3 * (own / 200 + 1);
-                uint32_t capU = peer ? capShared : std::min<uint32_t>(M.maxPkt, mlinkMaxPayload(M.lora(), budget - M.toa(air.headerLen() + 2)));
+                uint32_t capU = peer ? capShared : std::min<uint32_t>(M.maxPkt, mlinkMaxPayload(M.loraU(), budget - M.toa(air.headerLen() + 2)));
                 upLen = (uint16_t)std::min<uint32_t>(want, std::max<uint32_t>(capU, upMin));
             }
-            grant = std::min<uint32_t>(std::min<uint32_t>(mlinkMaxPayload(M.lora(), budget > M.toa(upLen) ? budget - M.toa(upLen) : 0), 255), M.maxPkt);
+            grant = std::min<uint32_t>(std::min<uint32_t>(mlinkMaxPayload(M.lora(), budget > M.toaU(upLen) ? budget - M.toaU(upLen) : 0), 255), M.maxPkt);
         }
         bool inResync = t < resyncUntil;
         // plan=ann: the uplink of frame k announces the grant for frame k+1 and the ground obeys last frame's plan,
@@ -571,7 +592,7 @@ int main(int argc, char **argv)
         uint16_t sendGrant = grant;
         if (planAnn && !M.fixedSplit)
         {
-            uint16_t gDef = std::min<uint32_t>(std::min<uint32_t>(mlinkMaxPayload(M.lora(), budget > M.toa(M.maxPkt) ? budget - M.toa(M.maxPkt) : 0), 255), M.maxPkt);
+            uint16_t gDef = std::min<uint32_t>(std::min<uint32_t>(mlinkMaxPayload(M.lora(), budget > M.toaU(M.maxPkt) ? budget - M.toaU(M.maxPkt) : 0), 255), M.maxPkt);
             if (gDef < air.headerLen() + 3) gDef = air.headerLen() + 3;
             uint16_t thisUp = annUp ? annUp : M.maxPkt, thisGrant = annGrant ? annGrant : gDef;
             if (!annValid) { thisUp = std::min<uint16_t>(thisUp, upLen); }
@@ -585,7 +606,7 @@ int main(int argc, char **argv)
         double upMargin = 0, downMargin = 0;
         if (!inResync && airMode == cur)
         {
-            auto r = ch.packet(chRng, t, false, M, M.toa(ul));
+            auto r = ch.packet(chRng, t, false, M, M.toaU(ul));
             upOk = r.first; upMargin = r.second;
         }
         if (upOk && annLeft > 0) airGotAnn = true;
@@ -609,8 +630,8 @@ int main(int argc, char **argv)
         // in a row, not within hold ms of the last switch. A switch is announced for adAnnounce frames.
         if (ladder.size() > 1 && !inResync)
         {
-            if (upOk) lastUpRssi = ch.rxPower(t, false) + (upMargin - (ch.rxPower(t, false) - M.sens())) ; // margin+sens = rssi incl. fade
-            if (downOk) lastDnRssi = ch.rxPower(t, true) + (downMargin - (ch.rxPower(t, true) - M.sens()));
+            if (upOk) lastUpRssi = upMargin + M.sensU(); // margin + sens = RSSI incl. fade
+            if (downOk) lastDnRssi = downMargin + M.sens();
             lqUp.push_back(upOk); lqDn.push_back(downOk);
             if (lqUp.size() > 100) { lqUp.erase(lqUp.begin()); lqDn.erase(lqDn.begin()); }
             if (annLeft > 0)
@@ -629,15 +650,16 @@ int main(int argc, char **argv)
                 nextEval = t + 0.1;
                 int okU = 0, okD = 0; for (size_t i = 0; i < lqUp.size(); i++) { okU += lqUp[i]; okD += lqDn[i]; }
                 double lq = 100.0 * std::min(okU, okD) / std::max<size_t>(1, lqUp.size());
-                double rssi = std::min(lastUpRssi, lastDnRssi);
-                double margin = rssi - ladder[cur].sens();
+                // per direction: each end's RSSI against the sensitivity of the modulation it receives
+                double margin = std::min(lastUpRssi - ladder[cur].sensU(), lastDnRssi - ladder[cur].sens());
                 int target = -1;
                 if ((lq < adLqDown || margin < adDownDb) && cur + 1 < (int)ladder.size())
                 { goodCnt = 0; if (++badCnt >= 3) target = cur + 1; }
                 else
                 {
                     badCnt = 0;
-                    if (cur > 0 && lq >= adLqUp && rssi - ladder[cur - 1].sens() >= adUpDb && t >= holdUntil) { if (++goodCnt >= 20) target = cur - 1; }
+                    double mUp = cur > 0 ? std::min(lastUpRssi - ladder[cur - 1].sensU(), lastDnRssi - ladder[cur - 1].sens()) : -99;
+                    if (cur > 0 && lq >= adLqUp && mUp >= adUpDb && t >= holdUntil) { if (++goodCnt >= 20) target = cur - 1; }
                     else goodCnt = 0;
                 }
                 if (target >= 0) { pendSwitch = target; annLeft = adAnnounce; airGotAnn = false; badCnt = goodCnt = 0; }
@@ -675,10 +697,11 @@ int main(int argc, char **argv)
            label.c_str(), ladder[0].name().c_str(), ladder.size(), ch.kind.c_str(), ch.p0, ch.p1, ch.dur, ch.asym, seed, t);
     printf("\"att_hz\":%.2f,\"att_src_hz\":%.2f,\"pos_hz\":%.2f,\"pos_src_hz\":%.2f,\"stream_frac\":%.3f,",
            rate(30), inRate(30), rate(33), inRate(33), S.streamIn ? (double)S.streamOut / S.streamIn : 0);
-    printf("\"att_age_p50\":%.0f,\"att_age_p95\":%.0f,\"att_src_p95\":%.0f,\"pos_age_p50\":%.0f,\"pos_age_p95\":%.0f,",
-           pct(S.attAge, .5), pct(S.attAge, .95), pct(srcAttAge, .95), pct(S.posAge, .5), pct(S.posAge, .95));
+    auto mean = [](const std::vector<double> &v) { double s = 0; for (double x : v) s += std::min(x, 20000.0); return v.empty() ? -1.0 : s / v.size(); };
+    printf("\"att_age_p50\":%.0f,\"att_age_p95\":%.0f,\"att_src_p95\":%.0f,\"pos_age_p50\":%.0f,\"pos_age_p95\":%.0f,\"att_age_mean\":%.0f,",
+           pct(S.attAge, .5), pct(S.attAge, .95), pct(srcAttAge, .95), pct(S.posAge, .5), pct(S.posAge, .95), mean(S.attAge));
     printf("\"cmd_sent\":%d,\"cmd_lost\":%d,\"rtt_p50\":%.0f,\"rtt_p95\":%.0f,", S.cmdSent, S.cmdLost, pct(S.rtt, .5), pct(S.rtt, .95));
-    printf("\"param_got\":%d,\"param_total\":%d,\"param_s\":%.1f,\"param_rereq\":%d,", S.paramGot, S.paramTotal,
+    printf("\"param_cum\":%d,\"param_got\":%d,\"param_total\":%d,\"param_s\":%.1f,\"param_rereq\":%d,", S.paramCum, S.paramGot, S.paramTotal,
            S.paramStart < 0 ? -1.0 : (S.paramDone >= 0 ? S.paramDone - S.paramStart : -1.0), S.paramRereq);
     printf("\"mission_s\":%.1f,\"mission_ok\":%s,", S.missionStart < 0 ? -1.0 : (S.missionDone >= 0 ? S.missionDone - S.missionStart : -1.0),
            S.missionDone >= 0 ? "true" : "false");

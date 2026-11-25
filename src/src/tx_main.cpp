@@ -85,6 +85,9 @@ static uint32_t RxDisconnected_Ms = 0;
 static bool commitInProgress = false;
 
 LQCALC<100> LqTQly;
+#if defined(BENCH_STATS)
+volatile uint32_t benchRxdSet, benchRxdBusy, benchFrameMiss, benchFrames;
+#endif
 
 volatile bool busyTransmitting;
 static volatile bool ModelUpdatePending;
@@ -250,6 +253,9 @@ static bool ICACHE_RAM_ATTR ProcessDownlinkPacket(SX12xxDriverCommon::rx_status 
       return false;
     LastTLMpacketRecv_Ms = millis();
     LqTQly.add();
+    // marks which radio(s) got this packet: without it GetLastPacketStats() reads no radio and RSSI stays 0
+    // (which also blinded the auto-rate policy: a faster rate never looked viable)
+    Radio.CheckForSecondPacket();
     Radio.GetLastPacketStats();
     linkStats.downlink_SNR = SNR_DESCALE(Radio.LastPacketSNRRaw);
     linkStats.downlink_RSSI_1 = Radio.LastPacketRSSI;
@@ -495,28 +501,54 @@ static void ICACHE_RAM_ATTR mlinkApplyRadioRate(uint8_t idx)
 
 #if defined(MLINK)
 #ifndef MLINK_AR_DOWN_DB
-#define MLINK_AR_DOWN_DB 1   // step to a more robust rate below this RSSI margin over the current rate's sensitivity
+#define MLINK_AR_DOWN_DB 0   // step to a more robust rate below this RSSI margin over the current rate's sensitivity
 #endif
 #ifndef MLINK_AR_UP_DB
-#define MLINK_AR_UP_DB 9     // step to a faster rate when it would still have this much margin
+#define MLINK_AR_UP_DB 4     // step to a faster rate when it would still have this much margin
 #endif
 #ifndef MLINK_AR_LQ_DOWN
-#define MLINK_AR_LQ_DOWN 75
+#define MLINK_AR_LQ_DOWN 50
 #endif
 #ifndef MLINK_AR_LQ_UP
 #define MLINK_AR_LQ_UP 70    // a faster rate is only tried from a link that is mostly getting through
 #endif
+#ifndef MLINK_AR_ANNOUNCE
+#define MLINK_AR_ANNOUNCE 5  // frames a switch is announced for (in every uplink) before it takes effect
+#endif
 #ifndef MLINK_AR_HOLD_MS
-#define MLINK_AR_HOLD_MS 3000
+#define MLINK_AR_HOLD_MS 1000
 #endif
 // MLINK link adaptation (TX, loop context): RSSI margin = min(up, down RSSI) - rate sensitivity. RSSI does not depend
 // on the rate, so it also predicts the margin a faster rate would have (SNR would not: it scales with bandwidth).
+static int16_t mlinkPinnedRate = -1;
+#if defined(BENCH_STATS)
+static volatile int16_t benchArRssi, benchArMargin, benchArUpMargin;
+static volatile uint8_t benchArGood, benchArBad, benchArLq;
+#endif
 static void mlinkAutoRate(uint32_t now)
 {
   static uint32_t lastEval = 0, holdUntil = 0;
   static uint8_t badCnt = 0, goodCnt = 0;
+  static int16_t &pinned = mlinkPinnedRate; // a rate pinned from the GCS side (bench / user), -1 = automatic
+  const int16_t cmd = MlinkTakeLocalRateCmd();
+  if (cmd >= -1 && (cmd == -1 || isMlinkRate((uint8_t)cmd)))
+    pinned = cmd;
+  static uint32_t connectedSince = 0;
+  if (connectionState != connected)
+    connectedSince = 0;
+  else if (!connectedSince)
+    connectedSince = now;
   if (!OtaIsMlink || connectionState != connected || MlinkPendingSwitch() >= 0 || now - lastEval < 100)
     return;
+  if (pinned < 0 && now - connectedSince < 3000)
+    return; // LQ counters ramp up from 0 after connecting: judging them now would step down at once
+  if (pinned >= 0)
+  {
+    lastEval = now;
+    if (ExpressLRS_currAirRate_Modparams->index != pinned)
+      MlinkTxScheduleSwitch((uint8_t)pinned, OtaNonce, MLINK_AR_ANNOUNCE);
+    return;
+  }
   lastEval = now;
   // the MLINK rates ordered fast (least sensitive) -> robust
   uint8_t order[RATE_MAX], n = 0;
@@ -543,6 +575,10 @@ static void mlinkAutoRate(uint32_t now)
   const uint8_t lq = std::min(linkStats.downlink_Link_quality, linkStats.uplink_Link_quality);
   const int margin = rssi - get_elrs_RFperfParams(order[pos])->RXsensitivity;
   int target = -1;
+#if defined(BENCH_STATS)
+  benchArRssi = rssi; benchArMargin = margin; benchArLq = lq;
+  benchArUpMargin = pos > 0 ? rssi - get_elrs_RFperfParams(order[pos - 1])->RXsensitivity : -999;
+#endif
   if ((lq < MLINK_AR_LQ_DOWN || margin < MLINK_AR_DOWN_DB) && pos + 1 < n)
   {
     goodCnt = 0;
@@ -561,7 +597,10 @@ static void mlinkAutoRate(uint32_t now)
     else
       goodCnt = 0;
   }
-  if (target >= 0 && MlinkTxScheduleSwitch((uint8_t)target, OtaNonce, 8))
+#if defined(BENCH_STATS)
+  benchArGood = goodCnt; benchArBad = badCnt;
+#endif
+  if (target >= 0 && MlinkTxScheduleSwitch((uint8_t)target, OtaNonce, MLINK_AR_ANNOUNCE))
   {
     holdUntil = now + MLINK_AR_HOLD_MS;
     badCnt = goodCnt = 0;
@@ -888,6 +927,10 @@ void ICACHE_RAM_ATTR timerCallback()
     }
     if (TelemetryRcvPhase == ttrpExpectingTelem && !LqTQly.currentIsSet())
       DynamicPower_TelemetryUpdate(DYNPOWER_UPDATE_MISSED);
+#if defined(BENCH_STATS)
+    benchFrames++;
+    if (!LqTQly.currentIsSet()) benchFrameMiss++;
+#endif
     linkStats.downlink_Link_quality = LqTQly.getLQ();
     LqTQly.inc();
     // hop at the frame start (not after TX_DONE): the downlink of this frame must stay on the uplink's channel
@@ -1048,6 +1091,9 @@ bool ICACHE_RAM_ATTR RXdoneISR(SX12xxDriverCommon::rx_status const status)
   // busyTransmitting is required here to prevent accidental rxdone IRQs due to interference triggering RXdoneISR.
   if (LqTQly.currentIsSet() || busyTransmitting)
   {
+#if defined(BENCH_STATS)
+    if (busyTransmitting) benchRxdBusy++; else benchRxdSet++;
+#endif
     return false; // Already received tlm, do not run ProcessDownlinkPacket() again.
   }
 
@@ -1740,6 +1786,10 @@ void loop()
         (unsigned)ExpressLRS_currAirRate_Modparams->index, linkStats.downlink_Link_quality, linkStats.downlink_RSSI_1,
         linkStats.downlink_SNR, (unsigned)config.GetLinkMode(), (unsigned)ExpressLRS_currTlmDenom, uartInputBuffer.size());
       TxUSB->printf("#TXA ant=%u rssi1=%d rssi2=%d\n", (unsigned)config.GetAntennaMode(), (int)linkStats.downlink_RSSI_1, (int)linkStats.downlink_RSSI_2);
+      TxUSB->printf("#TXL frames=%u miss=%u rxdSet=%u rxdBusy=%u lqraw=%u cnt=%u | ar pin=%d rssi=%d m=%d mUp=%d lq=%u good=%u bad=%u pend=%d\n",
+        (unsigned)benchFrames, (unsigned)benchFrameMiss, (unsigned)benchRxdSet, (unsigned)benchRxdBusy, (unsigned)LqTQly.getLQRaw(),
+        (unsigned)LqTQly.getCount(), (int)mlinkPinnedRate, (int)benchArRssi, (int)benchArMargin, (int)benchArUpMargin, (unsigned)benchArLq,
+        (unsigned)benchArGood, (unsigned)benchArBad, (int)MlinkPendingSwitch());
 #if defined(MLINK)
       if (mlinkEp)
         TxUSB->printf("#TXM fIn=%u fOut=%u fBad=%u strIn=%u strSent=%u sup=%u relIn=%u relOut=%u seg=%u retx=%u pTx=%u pRx=%u dMiss=%u relDropFull=%u txCum=%u rxCum=%u rxBm=%04x nextSeq=%u dup=%u\n", mlinkEp->st.framesIn, mlinkEp->st.framesOut, mlinkEp->st.framesBad, mlinkEp->st.strIn, mlinkEp->st.strSent, mlinkEp->st.strSuperseded, mlinkEp->st.relBytesIn, mlinkEp->st.relBytesOut, mlinkEp->st.segSent, mlinkEp->st.segRetx, mlinkEp->st.pktTx, mlinkEp->st.pktRx, mlinkEp->st.deltaMiss, mlinkEp->st.relDropFull, mlinkEp->st.dbgTxCum, mlinkEp->st.dbgRxCum, mlinkEp->st.dbgRxBm, mlinkEp->st.dbgNextSeq, mlinkEp->st.segDupRx);
@@ -1767,6 +1817,24 @@ void loop()
     UpdateConnectDisconnectStatus();
 #if defined(MLINK) && !defined(MLINK_SWITCH_TEST)
     mlinkAutoRate(millis());
+    {
+      // rendezvous: after losing the link on an adapted rate, go back to the start rate, where the RX looks first
+      static uint32_t mlinkDiscSince = 0;
+      const uint32_t nowMs = millis();
+      const uint8_t meet = mlinkPinnedRate >= 0 ? (uint8_t)mlinkPinnedRate : config.GetRate();
+      if (OtaIsMlink && connectionState == disconnected && ExpressLRS_currAirRate_Modparams->index != meet)
+      {
+        if (!mlinkDiscSince)
+          mlinkDiscSince = nowMs;
+        else if (nowMs - mlinkDiscSince > 1500)
+        {
+          mlinkDiscSince = 0;
+          SetRFLinkRate(meet);
+        }
+      }
+      else
+        mlinkDiscSince = 0;
+    }
 #endif
 #if defined(MLINK) && defined(MLINK_SWITCH_TEST)
     {

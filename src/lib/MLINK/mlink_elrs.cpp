@@ -24,10 +24,13 @@ static portMUX_TYPE mlinkMux = portMUX_INITIALIZER_UNLOCKED;
 // An RX that missed the announcement uses gDef, the grant that is safe for the longest uplink the TX ever sends, so
 // a lost uplink costs at most that frame's slot size, never a collision.
 // Tables for every MLINK rate are built in task context (float ToA); ISRs only switch the pointer.
-#define MLINK_GUARD_US 700     // downlink ends this long before the next uplink starts (TX startup + RX_DONE ISR)
+// downlink ends this long before the next uplink's air start. The TX stops listening when its timer fires, ~450 us
+// before that (hop SPI + build + TX startup), so the real margin is GUARD - 450: 700 left ~250 us and long downlinks
+// at the end of a frame were cut off (LQ ~55% at SF5/812k with 128 B packets).
+#define MLINK_GUARD_US 1500
 #define MLINK_TURN_US 1000     // uplink end -> downlink start (RX packet processing, then build + SPI + TX startup)
 #define MLINK_TOCK_LEAD_US 300 // RX tock (hop, nonce) this long before the next uplink starts
-#define MLINK_DL_LATENCY_US 600 // RX tick -> downlink on air (build, SPI write, TX startup)
+#define MLINK_DL_LATENCY_US 800 // RX tick -> downlink on air (build, SPI write of up to 128 B, TX startup)
 #define MLINK_MAX_RATES 8
 
 struct MlinkRateTab
@@ -35,7 +38,7 @@ struct MlinkRateTab
     bool valid;
     uint8_t rateIdx, maxLen;
     uint32_t frameUs;
-    uint16_t toa[256];
+    uint32_t toa[256];     // us; uint16 wrapped at 65.5 ms (SF7/406k 128 B = 77.6 ms looked like 12 ms)
     uint8_t upMaxFor[256]; // by grant
     uint8_t grantFor[256]; // by uplink length: largest grant that still lets this uplink through
     uint8_t gDef, upCap, upShareCap;
@@ -89,7 +92,7 @@ void MlinkPrepareRate(uint8_t rateIdx, uint8_t sf, uint8_t crLi, uint8_t preambl
     t->maxLen = len;
     t->frameUs = frame;
     for (uint16_t l = 0; l < 256; l++)
-        t->toa[l] = (uint16_t)mlinkToaUs(air, l);
+        t->toa[l] = mlinkToaUs(air, l);
     const uint8_t gMin = (uint8_t)(5 + 4 + 2 + 3); // air header + CRC + a little body
     for (uint16_t G = 0; G <= len; G++)
     {
@@ -221,6 +224,17 @@ int16_t ICACHE_RAM_ATTR MlinkSwitchDue(uint32_t nonce)
 
 int16_t MlinkPendingSwitch() { return swRate; }
 
+int16_t MlinkTakeLocalRateCmd()
+{
+    if (!mlinkEp)
+        return -2;
+    MLINK_LOCK();
+    int16_t c = mlinkEp->localRateCmd;
+    mlinkEp->localRateCmd = -2;
+    MLINK_UNLOCK();
+    return c;
+}
+
 void ICACHE_RAM_ATTR MlinkCrcSet(uint8_t *pkt, uint8_t len)
 {
     uint16_t c = MlinkMav::crc(pkt, len - 2, OtaCrcInitializer ^ 0x4D4C);
@@ -269,7 +283,9 @@ uint8_t ICACHE_RAM_ATTR MlinkBuildUplink(uint8_t *pkt, const uint8_t *rcBlock)
     MLINK_LOCK();
     // plan the next frame from the backlogs (same rule as mlsim): the uplink sized to what we have, capped at half
     // the airtime when the air side is busy too; the downlink gets the rest
-    const uint32_t own = mlinkEp->backlogBytes(), peer = mlinkEp->peerBacklog;
+    // a pending control chunk (rate switch announcement) needs room too: without it an idle uplink is sized to its
+    // bare header and the announcement never goes out
+    const uint32_t own = mlinkEp->backlogBytes() + (mlinkEp->ctrlOutLen ? mlinkEp->ctrlOutLen + 2u : 0u), peer = mlinkEp->peerBacklog;
     uint32_t upNext = upMinLen;
     if (own)
     {

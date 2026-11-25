@@ -250,6 +250,7 @@ public:
     void onLastPacketAck(bool got);
     uint16_t pendingBytes() const;
     bool deltaEnabled = true;
+    bool prioEnabled = true; // weight queue time by message importance (HUD-critical first when the link is short)
 
 private:
     struct Ent
@@ -258,6 +259,7 @@ private:
         uint32_t key;
         uint32_t t;             // when the newest copy arrived (age statistic)
         uint32_t since;         // when this slot became pending (scheduling: a superseded copy keeps its place)
+        uint8_t prio;           // importance weight (1..4) from the message id
         uint8_t len;
         uint8_t rec[MLINK_STREAM_REC_MAX];
         uint8_t ver;            // version of the last copy put on the air
@@ -334,12 +336,16 @@ public:
     MlinkPolicy pol;
     MlinkStats st{};
     void setDelta(bool on) { streams.deltaEnabled = on; }
+    void setPrio(bool on) { streams.prioEnabled = on; }
     // air side: call often (every packet is fine); may queue a RADIO_STATUS toward the FC
     void flowTick(uint32_t nowMs);
     uint8_t flowRssi = 255, flowRemRssi = 255; // filled by the glue if it has them (255 = unknown)
     // link control riding in packets: set ctrlOut/ctrlOutLen to send it in every packet until cleared; a received one
     // lands in ctrlIn/ctrlInLen with ctrlInNew set (the glue clears the flag)
     uint8_t ctrlOut[6], ctrlOutLen = 0;
+    // local command for this radio (not forwarded): COMMAND_LONG to component 68 (MAV_COMP_ID_TELEMETRY_RADIO) with
+    // command 31010 (MAV_CMD_USER_1): param1 = MLINK rate index to pin, or -1 = automatic. -2 = none pending.
+    volatile int16_t localRateCmd = -2;
     uint8_t ctrlIn[6], ctrlInLen = 0;
     volatile bool ctrlInNew = false;
     uint8_t lastTxbuf = 100;

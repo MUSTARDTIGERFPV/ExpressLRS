@@ -42,9 +42,10 @@ expresslrs_mod_settings_s ExpressLRS_AirRateConfig[RATE_MAX] = {
 #if defined(MLINK)
     // MLINK frame mode: interval = one frame (uplink + downlink, split per frame by the announced grant);
     // PayloadLength = max explicit-header length. The TLM ratio field is ignored by the frame-mode paths.
-   ,{10, RadioBandMod::Combined::LORA_2G4, RATE_MLINK_2G4_SF6,     SX1280_LORA_BW_1600,         SX1280_LORA_SF5,  SX1280_LORA_CR_4_6,    12, TLM_RATIO_1_2,   4, 16000, 96, 1}
-   ,{11, RadioBandMod::Combined::LORA_2G4, RATE_MLINK_2G4_SF7,     SX1280_LORA_BW_0800,         SX1280_LORA_SF6,  SX1280_LORA_CR_4_5,    12, TLM_RATIO_1_2,   4, 30000, 96, 1}
-   ,{12, RadioBandMod::Combined::LORA_2G4, RATE_MLINK_2G4_SF7_LI8, SX1280_LORA_BW_0400,         SX1280_LORA_SF8,  SX1280_LORA_CR_4_6,    12, TLM_RATIO_1_2,   2, 150000, 128, 1}
+   ,{10, RadioBandMod::Combined::LORA_2G4, RATE_MLINK_2G4_M20,   SX1280_LORA_BW_0800, SX1280_LORA_SF5, SX1280_LORA_CR_4_8, 12, TLM_RATIO_1_2, 4,  20000, 128, 1}
+   ,{11, RadioBandMod::Combined::LORA_2G4, RATE_MLINK_2G4_M60,   SX1280_LORA_BW_0400, SX1280_LORA_SF6, SX1280_LORA_CR_4_6, 12, TLM_RATIO_1_2, 2,  60000, 128, 1}
+   ,{12, RadioBandMod::Combined::LORA_2G4, RATE_MLINK_2G4_M100,  SX1280_LORA_BW_0400, SX1280_LORA_SF7, SX1280_LORA_CR_4_6, 12, TLM_RATIO_1_2, 2, 100000, 128, 1}
+   ,{13, RadioBandMod::Combined::LORA_2G4, RATE_MLINK_2G4_M150,  SX1280_LORA_BW_0400, SX1280_LORA_SF8, SX1280_LORA_CR_4_6, 12, TLM_RATIO_1_2, 2, 150000, 128, 1}
 #endif
 };
 
@@ -60,9 +61,11 @@ expresslrs_rf_pref_params_s ExpressLRS_AirRateRFperf[RATE_MAX] = {
     {8, -112,  7605, 3500, 2500, 11, 5000, SNR_SCALE( 0), SNR_SCALE(8.5)},
     {9, -115, 10798, 4000, 2500,  0, 5000, SNR_SCALE(-1), SNR_SCALE(6.5)}
 #if defined(MLINK)
-   ,{10, -103,  4500, 3000, 2500,  6, 5000, SNR_SCALE( 5), SNR_SCALE(9.5)}
-   ,{11, -108, 10700, 3000, 2500,  6, 5000, SNR_SCALE( 3), SNR_SCALE(9.5)}
-   ,{12, -116, 60000, 4500, 4000, 10, 5000, SNR_SCALE(-3), SNR_SCALE(6.5)}
+   // sensitivities ~3 dB above the mlsim model (as ELRS's own figures relate to it); auto-rate margins are against these
+   ,{10, -107, 17418, 3000, 2500,  6, 5000, SNR_SCALE( 4), SNR_SCALE(9.5)}
+   ,{11, -112, 44780, 3500, 3000,  6, 5000, SNR_SCALE( 2), SNR_SCALE(8.5)}
+   ,{12, -114, 65000, 4000, 4000, 10, 5000, SNR_SCALE( 0), SNR_SCALE(7.5)}
+   ,{13, -117, 65000, 4500, 4500, 10, 5000, SNR_SCALE(-2), SNR_SCALE(6.5)}
 #endif
 };
 #endif
