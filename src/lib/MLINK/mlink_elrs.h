@@ -30,6 +30,7 @@ bool MlinkInjectLoss();
 // TX bench: arm a co-located burst for the uplink of len bytes about to be sent (call right before TXnb)
 void MlinkBenchBurstArm(uint8_t len);
 uint32_t MlinkBenchBurstCount();
+void MlinkBenchBurstStop(); // TX done: an uplink burst ends with its packet
 uint32_t MlinkBenchBurstUs();
 #endif
 uint8_t MlinkInjectedLossPct();
@@ -42,7 +43,7 @@ uint32_t MlinkRxNextTickOffsetUs();
 uint32_t MlinkToaUs(uint8_t len, bool plain = false);
 // per-packet CR: radio CR code for the packet just built (0 = the rate's configured CR); set Radio.TxCr to it
 uint8_t MlinkPktCr();
-struct MlinkPcrStats { uint32_t txPlain, txLi, rxPlain, rxLi, toLi; uint16_t lossPm; bool li; uint32_t holdMs, rxBytes; };
+struct MlinkPcrStats { uint32_t txPlain, txLi, rxPlain, rxLi, toLi; uint16_t lossPlainPm, lossLiPm; bool li; uint32_t probeMs, rxBytes, fbLost, sentMiss; };
 MlinkPcrStats MlinkPcrStatsGet();
 uint8_t MlinkMaxLen();
 

@@ -1,0 +1,54 @@
+=== pcr0fix (MLINK_PCR=0 , up)
+tx build rc=0
+-rw-r--r-- 1 User 197121 1646288 Nov 25 13:04 ../.pio-tx/Unified_ESP32_2400_TX_via_UART/firmware.bin
+rx build rc=0
+-rw-r--r-- 1 User 197121 1228880 Nov 25 13:05 ../.pio-rx/Unified_ESP32_2400_RX_via_UART/firmware.bin
+Wrote 1646288 bytes (1016142 compressed) at 0x00010000 in 19.0 seconds (effective 691.7 kbit/s)...
+Hash of data verified.
+Wrote 1228880 bytes (803532 compressed) at 0x00010000 in 14.9 seconds (effective 661.0 kbit/s)...
+Hash of data verified.
+# reached rate 12 after 1 switch attempt(s)
+# pcr0fix-up-b3: rate 12 (SF7, 406 kHz), symbol 315 us, 3.0 symbol bursts
+{"label": "pcr0fix-up-b3", "dir": "up", "rate": 12, "burst_sym": 3.0, "burst_us": 945, "pct": 0, "lq_mean": 100.0, "uplinks": 200, "rx_ok": 198, "rx_crcfail": 0, "decode": 0.99, "plain_frac": 0.0, "to_li": 0, "kbps": 7.84, "secs": 20.0}
+{"label": "pcr0fix-up-b3", "dir": "up", "rate": 12, "burst_sym": 3.0, "burst_us": 945, "pct": 10, "lq_mean": 100.0, "uplinks": 200, "rx_ok": 198, "rx_crcfail": 0, "decode": 0.99, "plain_frac": 0.0, "to_li": 0, "kbps": 7.84, "secs": 20.0}
+{"label": "pcr0fix-up-b3", "dir": "up", "rate": 12, "burst_sym": 3.0, "burst_us": 945, "pct": 20, "lq_mean": 100.0, "uplinks": 200, "rx_ok": 198, "rx_crcfail": 0, "decode": 0.99, "plain_frac": 0.0, "to_li": 0, "kbps": 7.84, "secs": 20.0}
+{"label": "pcr0fix-up-b3", "dir": "up", "rate": 12, "burst_sym": 3.0, "burst_us": 945, "pct": 25, "lq_mean": 100.0, "uplinks": 200, "rx_ok": 198, "rx_crcfail": 0, "decode": 0.99, "plain_frac": 0.0, "to_li": 0, "kbps": 7.84, "secs": 20.0}
+{"label": "pcr0fix-up-b3", "dir": "up", "rate": 12, "burst_sym": 3.0, "burst_us": 945, "pct": 35, "lq_mean": 100.0, "uplinks": 200, "rx_ok": 198, "rx_crcfail": 0, "decode": 0.99, "plain_frac": 0.0, "to_li": 0, "kbps": 7.84, "secs": 20.0}
+{"label": "pcr0fix-up-b3", "dir": "up", "rate": 12, "burst_sym": 3.0, "burst_us": 945, "pct": 50, "lq_mean": 100.0, "uplinks": 200, "rx_ok": 198, "rx_crcfail": 0, "decode": 0.99, "plain_frac": 0.0, "to_li": 0, "kbps": 7.84, "secs": 20.0}
+{"label": "pcr0fix-up-b3", "dir": "up", "rate": 12, "burst_sym": 3.0, "burst_us": 945, "pct": 100, "lq_mean": 99.5, "uplinks": 200, "rx_ok": 197, "rx_crcfail": 0, "decode": 0.985, "plain_frac": 0.0, "to_li": 0, "kbps": 7.8, "secs": 20.0}
+=== pcr1fix (MLINK_PCR=1 , up)
+tx build rc=0
+-rw-r--r-- 1 User 197121 1646336 Nov 25 13:11 ../.pio-tx/Unified_ESP32_2400_TX_via_UART/firmware.bin
+rx build rc=0
+-rw-r--r-- 1 User 197121 1228912 Nov 25 13:12 ../.pio-rx/Unified_ESP32_2400_RX_via_UART/firmware.bin
+Wrote 1646336 bytes (1016213 compressed) at 0x00010000 in 19.1 seconds (effective 689.8 kbit/s)...
+Hash of data verified.
+Wrote 1228912 bytes (803569 compressed) at 0x00010000 in 14.8 seconds (effective 662.2 kbit/s)...
+Hash of data verified.
+# reached rate 12 after 1 switch attempt(s)
+# pcr1fix-up-b3: rate 12 (SF7, 406 kHz), symbol 315 us, 3.0 symbol bursts
+{"label": "pcr1fix-up-b3", "dir": "up", "rate": 12, "burst_sym": 3.0, "burst_us": 945, "pct": 0, "lq_mean": 100.0, "uplinks": 200, "rx_ok": 198, "rx_crcfail": 0, "decode": 0.99, "plain_frac": 1.0, "to_li": 0, "kbps": 10.13, "secs": 20.0}
+{"label": "pcr1fix-up-b3", "dir": "up", "rate": 12, "burst_sym": 3.0, "burst_us": 945, "pct": 10, "lq_mean": 91.5, "uplinks": 200, "rx_ok": 180, "rx_crcfail": 18, "decode": 0.9, "plain_frac": 1.0, "to_li": 0, "kbps": 9.21, "secs": 20.0}
+{"label": "pcr1fix-up-b3", "dir": "up", "rate": 12, "burst_sym": 3.0, "burst_us": 945, "pct": 20, "lq_mean": 77.0, "uplinks": 200, "rx_ok": 152, "rx_crcfail": 45, "decode": 0.76, "plain_frac": 1.0, "to_li": 0, "kbps": 7.78, "secs": 20.0}
+{"label": "pcr1fix-up-b3", "dir": "up", "rate": 12, "burst_sym": 3.0, "burst_us": 945, "pct": 25, "lq_mean": 76.8, "uplinks": 200, "rx_ok": 151, "rx_crcfail": 47, "decode": 0.755, "plain_frac": 1.0, "to_li": 0, "kbps": 7.73, "secs": 20.0}
+{"label": "pcr1fix-up-b3", "dir": "up", "rate": 12, "burst_sym": 3.0, "burst_us": 945, "pct": 35, "lq_mean": 68.8, "uplinks": 200, "rx_ok": 130, "rx_crcfail": 68, "decode": 0.65, "plain_frac": 1.0, "to_li": 0, "kbps": 6.65, "secs": 20.0}
+{"label": "pcr1fix-up-b3", "dir": "up", "rate": 12, "burst_sym": 3.0, "burst_us": 945, "pct": 50, "lq_mean": 51.6, "uplinks": 190, "rx_ok": 98, "rx_crcfail": 100, "decode": 0.516, "plain_frac": 1.0, "to_li": 7, "kbps": 5.02, "secs": 20.0}
+{"label": "pcr1fix-up-b3", "dir": "up", "rate": 12, "burst_sym": 3.0, "burst_us": 945, "pct": 100, "lq_mean": 2.8, "uplinks": 815, "rx_ok": 0, "rx_crcfail": 24, "decode": 0.0, "plain_frac": 1.0, "to_li": 0, "kbps": 0.0, "secs": 20.0}
+=== pcr2fix (MLINK_PCR=2 , up)
+tx build rc=0
+-rw-r--r-- 1 User 197121 1646496 Nov 25 13:18 ../.pio-tx/Unified_ESP32_2400_TX_via_UART/firmware.bin
+rx build rc=0
+-rw-r--r-- 1 User 197121 1229040 Nov 25 13:19 ../.pio-rx/Unified_ESP32_2400_RX_via_UART/firmware.bin
+Wrote 1646496 bytes (1016355 compressed) at 0x00010000 in 19.1 seconds (effective 690.7 kbit/s)...
+Hash of data verified.
+Wrote 1229040 bytes (803675 compressed) at 0x00010000 in 14.9 seconds (effective 661.8 kbit/s)...
+Hash of data verified.
+# reached rate 12 after 1 switch attempt(s)
+# pcr2fix-up-b3: rate 12 (SF7, 406 kHz), symbol 315 us, 3.0 symbol bursts
+{"label": "pcr2fix-up-b3", "dir": "up", "rate": 12, "burst_sym": 3.0, "burst_us": 945, "pct": 0, "lq_mean": 100.0, "uplinks": 200, "rx_ok": 197, "rx_crcfail": 0, "decode": 0.985, "plain_frac": 1.0, "to_li": 0, "kbps": 10.08, "secs": 20.0}
+{"label": "pcr2fix-up-b3", "dir": "up", "rate": 12, "burst_sym": 3.0, "burst_us": 945, "pct": 10, "lq_mean": 91.5, "uplinks": 200, "rx_ok": 179, "rx_crcfail": 18, "decode": 0.895, "plain_frac": 1.0, "to_li": 0, "kbps": 9.16, "secs": 20.0}
+{"label": "pcr2fix-up-b3", "dir": "up", "rate": 12, "burst_sym": 3.0, "burst_us": 945, "pct": 20, "lq_mean": 77.0, "uplinks": 200, "rx_ok": 151, "rx_crcfail": 45, "decode": 0.755, "plain_frac": 1.0, "to_li": 0, "kbps": 7.73, "secs": 20.0}
+{"label": "pcr2fix-up-b3", "dir": "up", "rate": 12, "burst_sym": 3.0, "burst_us": 945, "pct": 25, "lq_mean": 76.8, "uplinks": 200, "rx_ok": 150, "rx_crcfail": 47, "decode": 0.75, "plain_frac": 1.0, "to_li": 0, "kbps": 7.68, "secs": 20.0}
+{"label": "pcr2fix-up-b3", "dir": "up", "rate": 12, "burst_sym": 3.0, "burst_us": 945, "pct": 35, "lq_mean": 69.4, "uplinks": 200, "rx_ok": 131, "rx_crcfail": 66, "decode": 0.655, "plain_frac": 0.949, "to_li": 1, "kbps": 6.59, "secs": 20.0}
+{"label": "pcr2fix-up-b3", "dir": "up", "rate": 12, "burst_sym": 3.0, "burst_us": 945, "pct": 50, "lq_mean": 70.2, "uplinks": 200, "rx_ok": 154, "rx_crcfail": 43, "decode": 0.77, "plain_frac": 0.384, "to_li": 1, "kbps": 6.46, "secs": 20.0}
+{"label": "pcr2fix-up-b3", "dir": "up", "rate": 12, "burst_sym": 3.0, "burst_us": 945, "pct": 100, "lq_mean": 94.8, "uplinks": 200, "rx_ok": 190, "rx_crcfail": 8, "decode": 0.95, "plain_frac": 0.04, "to_li": 0, "kbps": 7.52, "secs": 20.0}

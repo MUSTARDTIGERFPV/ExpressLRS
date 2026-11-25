@@ -233,8 +233,14 @@ void ICACHE_RAM_ATTR ProcessOtaDataDl(uint8_t pi1, uint8_t pi2, uint8_t *data1, 
   }
 }
 
+#if defined(BENCH_STATS)
+static volatile uint32_t benchDlIrq, benchDlCrc, benchDlBadLen, benchDlNot13, benchUlStartUs, benchDlN[2], benchDlSum[2], benchDlMin[2] = {~0u, ~0u}, benchDlMax[2];
+#endif
 static bool ICACHE_RAM_ATTR ProcessDownlinkPacket(SX12xxDriverCommon::rx_status const status)
 {
+#if defined(BENCH_STATS)
+  benchDlIrq++;
+#endif
   if (status != SX12xxDriverCommon::SX12XX_RX_OK)
   {
     DBGLN("TLM HW CRC error");
@@ -250,7 +256,12 @@ static bool ICACHE_RAM_ATTR ProcessDownlinkPacket(SX12xxDriverCommon::rx_status 
     uint8_t * const pkt = Radio.RXdataBuffer;
     const uint8_t len = Radio.RXdataLength;
     if (len == OTA8_PACKET_SIZE || !MlinkCrcOk(pkt, len))
+    {
+#if defined(BENCH_STATS)
+      if (len == OTA8_PACKET_SIZE) benchDlBadLen++; else benchDlCrc++;
+#endif
       return false;
+    }
     if (MlinkInjectLoss())
       return false; // bench loss injection: this downlink "was lost"
     LastTLMpacketRecv_Ms = millis();
@@ -264,6 +275,15 @@ static bool ICACHE_RAM_ATTR ProcessDownlinkPacket(SX12xxDriverCommon::rx_status 
     linkStats.downlink_RSSI_2 = Radio.LastPacketRSSI2;
     LinkStatsFromOta((OTA_LinkStats_s *)(pkt + 1));
     MlinkOnPacket(pkt, len);
+#if defined(BENCH_STATS)
+    {
+      const int got = mlinkEp && mlinkEp->peerGotLast ? 0 : 1; // 1 = the RX missed our uplink
+      const uint32_t dt = micros() - benchUlStartUs;
+      benchDlN[got]++; benchDlSum[got] += dt;
+      if (dt < benchDlMin[got]) benchDlMin[got] = dt;
+      if (dt > benchDlMax[got]) benchDlMax[got] = dt;
+    }
+#endif
     return true;
   }
 #endif
@@ -856,6 +876,7 @@ void ICACHE_RAM_ATTR SendRCdataToRF()
       }
 #if defined(BENCH_STATS)
       benchTxStartUs = micros();
+      benchUlStartUs = benchTxStartUs;
       benchTxLen = mlinkLen;
 #endif
       Radio.TxLen = mlinkLen;
@@ -1127,6 +1148,9 @@ volatile uint32_t benchToaUs[256];
 #endif
 void ICACHE_RAM_ATTR TXdoneISR()
 {
+#if defined(MLINK_BENCH_BURST)
+  MlinkBenchBurstStop();
+#endif
 #if defined(BENCH_STATS)
   if (benchTxLen && benchTxLen < 256)
     benchToaUs[benchTxLen] = micros() - benchTxStartUs;
@@ -1814,7 +1838,8 @@ void loop()
         TxUSB->printf("#TXM fIn=%u fOut=%u fBad=%u strIn=%u strSent=%u sup=%u relIn=%u relOut=%u seg=%u retx=%u pTx=%u pRx=%u dMiss=%u relDropFull=%u txCum=%u rxCum=%u rxBm=%04x nextSeq=%u dup=%u\n", mlinkEp->st.framesIn, mlinkEp->st.framesOut, mlinkEp->st.framesBad, mlinkEp->st.strIn, mlinkEp->st.strSent, mlinkEp->st.strSuperseded, mlinkEp->st.relBytesIn, mlinkEp->st.relBytesOut, mlinkEp->st.segSent, mlinkEp->st.segRetx, mlinkEp->st.pktTx, mlinkEp->st.pktRx, mlinkEp->st.deltaMiss, mlinkEp->st.relDropFull, mlinkEp->st.dbgTxCum, mlinkEp->st.dbgRxCum, mlinkEp->st.dbgRxBm, mlinkEp->st.dbgNextSeq, mlinkEp->st.segDupRx);
             if (mlinkEp) TxUSB->printf("#TXZ fullRx=%u deltaRx=%u miss=%u lastMiss=%08x ackBitsRx=%u resets=%u\n", (unsigned)mlinkEp->st.dbgFullRx, (unsigned)mlinkEp->st.dbgDeltaRx, (unsigned)mlinkEp->st.deltaMiss, (unsigned)mlinkEp->st.dbgMissInfo, (unsigned)mlinkEp->st.dbgAckBits, (unsigned)mlinkEp->st.deltaResets);
             { const MlinkSwStats w = MlinkSwitchStats(); TxUSB->printf("#TXW sched=%u ign=%u appl=%u pend=%d pn=%u nonce=%u\n", (unsigned)w.sched, (unsigned)w.ignored, (unsigned)w.applied, (int)w.pendRate, (unsigned)w.pendNonce, (unsigned)(OtaNonce & 0xFF)); }
-            { const MlinkPcrStats p = MlinkPcrStatsGet(); TxUSB->printf("#TXP txPlain=%u txLi=%u rxPlain=%u rxLi=%u toLi=%u loss=%u li=%d hold=%u rxB=%u\n", (unsigned)p.txPlain, (unsigned)p.txLi, (unsigned)p.rxPlain, (unsigned)p.rxLi, (unsigned)p.toLi, (unsigned)p.lossPm, (int)p.li, (unsigned)p.holdMs, (unsigned)p.rxBytes); }
+            { TxUSB->printf("#TXT dl-after-ok n=%u avg=%u min=%u max=%u | dl-after-miss n=%u avg=%u min=%u max=%u\n", (unsigned)benchDlN[0], (unsigned)(benchDlN[0] ? benchDlSum[0] / benchDlN[0] : 0), (unsigned)benchDlMin[0], (unsigned)benchDlMax[0], (unsigned)benchDlN[1], (unsigned)(benchDlN[1] ? benchDlSum[1] / benchDlN[1] : 0), (unsigned)benchDlMin[1], (unsigned)benchDlMax[1]); }
+            { const MlinkPcrStats p = MlinkPcrStatsGet(); TxUSB->printf("#TXP txPlain=%u txLi=%u rxPlain=%u rxLi=%u toLi=%u lp=%u ll=%u li=%d probe=%u rxB=%u fbL=%u sM=%u dlIrq=%u dlCrc=%u dl13=%u\n", (unsigned)p.txPlain, (unsigned)p.txLi, (unsigned)p.rxPlain, (unsigned)p.rxLi, (unsigned)p.toLi, (unsigned)p.lossPlainPm, (unsigned)p.lossLiPm, (int)p.li, (unsigned)p.probeMs, (unsigned)p.rxBytes, (unsigned)p.fbLost, (unsigned)p.sentMiss, (unsigned)benchDlIrq, (unsigned)benchDlCrc, (unsigned)benchDlBadLen); }
 #if defined(MLINK_BENCH_BURST)
             TxUSB->printf("#TXB bursts=%u us=%u\n", (unsigned)MlinkBenchBurstCount(), (unsigned)MlinkBenchBurstUs());
 #endif

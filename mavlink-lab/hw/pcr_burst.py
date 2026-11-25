@@ -3,7 +3,8 @@
 uplink bytes the RX decodes per second (#RXP rxB), decode rate, and how many uplinks the TX sent plain (#TXP).
 Needs the BENCH burst build (TX -DMLINK_BENCH_BURST -DMLINK_BENCH_PADUP; LI configured on both, MLINK_PCR 0/1/2).
 
-usage: pcr_burst.py TXPORT RXPORT LABEL [rate] [burst_sym] [settle_s] [measure_s]
+usage: pcr_burst.py TXPORT RXPORT LABEL [rate] [burst_sym] [settle_s] [measure_s] [up|dl] [pcts]
+(dl: TX built with -DMLINK_BENCH_BURST_DL, RX with -DMLINK_BENCH_PADDN; the downlink is measured at the TX)
 (adapted from burst_sweep.py:
 
 Drives the TX directly over its serial (GCS side): keeps it awake with heartbeats, pins an MLINK rate (31010), then
@@ -26,7 +27,8 @@ MEAS = float(sys.argv[7]) if len(sys.argv) > 7 else 20
 RATES = {10: (5, 812500), 11: (6, 406250), 12: (7, 406250), 13: (8, 406250)}
 sf, bw = RATES[RATE]
 TS = (1 << sf) * 1e6 / bw
-PCTS = [0, 10, 25, 50, 100]
+DIR = sys.argv[8] if len(sys.argv) > 8 else "up"
+PCTS = [int(x) for x in sys.argv[9].split(',')] if len(sys.argv) > 9 else [0, 10, 25, 50, 100]
 
 g = mav.MAVLink(None, srcSystem=255, srcComponent=190)
 ports = {}
@@ -117,6 +119,8 @@ print(f"# reached rate {RATE} after {switch_tries} switch attempt(s)", flush=Tru
 
 print(f"# {LABEL}: rate {RATE} (SF{sf}, {bw / 1000:.0f} kHz), symbol {TS:.0f} us, {BSYM} symbol bursts", flush=True)
 us = int(BSYM * TS)
+if os.environ.get("LOSS"):
+    cmd(31011, int(os.environ["LOSS"]))  # bench: injected loss % instead of (or with) bursts
 for pct in PCTS:
     cmd(31012, us if pct else 0, pct)
     time.sleep(SETTLE)
@@ -125,6 +129,8 @@ for pct in PCTS:
     lq = []
     while time.time() - ta < MEAS:
         time.sleep(1)
+        if os.environ.get("DUMP"):
+            print("   ", (last("tx", "#TXP", time.time() - 1.2) or "").strip(), "|", (last("rx", "#RXP", time.time() - 1.2) or "").strip()[5:], "|", (last("rx", "#RXD", time.time() - 1.2) or "").strip()[5:45], "|", (last("tx", "#TXT", time.time() - 1.2) or "").strip(), "|", (last("rx", "#RXT", time.time() - 1.2) or "").strip(), "|", (last("tx", "#TXB", time.time() - 1.2) or "").strip(), flush=True)
         l = last("rx", "#RX t=", time.time() - 1.2)
         if l:
             lq.append(int(kv(l).get("lq", 0)))
@@ -133,10 +139,16 @@ for pct in PCTS:
     d = lambda k, f: int(b[k].get(f, 0)) - int(a[k].get(f, 0))
     frames, ok = d("txl", "frames"), d("rxd", "mlinkOk")
     tp, tl = d("txp", "txPlain"), d("txp", "txLi")
-    r = {"label": LABEL, "rate": RATE, "burst_sym": BSYM, "burst_us": us, "pct": pct, "lq_mean": round(sum(lq) / len(lq), 1) if lq else -1,
+    kb = d("rxp", "rxB")
+    if DIR == "dl":
+        # downlinks: sent by the RX (its #RXP tx counters), decoded at the TX (#TXP rx counters)
+        ok = d("txp", "rxPlain") + d("txp", "rxLi")
+        tp, tl = d("rxp", "txPlain"), d("rxp", "txLi")
+        kb = d("txp", "rxB")
+    r = {"label": LABEL, "dir": DIR, "rate": RATE, "burst_sym": BSYM, "burst_us": us, "pct": pct, "lq_mean": round(sum(lq) / len(lq), 1) if lq else -1,
          "uplinks": frames, "rx_ok": ok, "rx_crcfail": d("rxd", "crcFail"), "decode": round(ok / frames, 3) if frames > 0 else -1,
-         "plain_frac": round(tp / (tp + tl), 3) if tp + tl > 0 else -1, "to_li": d("txp", "toLi"),
-         "up_kbps": round(d("rxp", "rxB") * 8 / (tb - ta) / 1000, 2), "secs": round(tb - ta, 1)}
+         "plain_frac": round(tp / (tp + tl), 3) if tp + tl > 0 else -1, "to_li": d("rxp" if DIR == "dl" else "txp", "toLi"),
+         "kbps": round(kb * 8 / (tb - ta) / 1000, 2), "secs": round(tb - ta, 1)}
     print(json.dumps(r), flush=True)
 cmd(31012, 0, 0)
 stop = True

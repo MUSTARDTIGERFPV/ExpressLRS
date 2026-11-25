@@ -729,6 +729,9 @@ void ICACHE_RAM_ATTR updatePhaseLock()
 }
 
 #if defined(MLINK)
+#if defined(BENCH_STATS) && defined(MLINK)
+static volatile uint32_t benchTockUs, benchTkN[2], benchTkSum[2], benchTkMin[2] = {~0u, ~0u}, benchTkMax[2], benchTkR2[2];
+#endif
 static void ICACHE_RAM_ATTR MlinkSendDownlinkFromTick()
 {
     // only once connected: while tentative the timer is not phase-locked yet, and a downlink sent from a misplaced
@@ -738,10 +741,23 @@ static void ICACHE_RAM_ATTR MlinkSendDownlinkFromTick()
         WORD_ALIGNED_ATTR uint8_t mpkt[RXBuffSize];
         OTA_LinkStats_s ls;
         LinkStatsToOta(&ls);
+#if defined(BENCH_STATS)
+        const int miss = (mlinkEp && !mlinkEp->gotSinceTx()) ? 1 : 0;
+        const uint32_t dt = micros() - benchTockUs;
+#endif
         const uint8_t mlen = MlinkBuildDownlink(mpkt, (uint8_t *)&ls);
         SX12XX_Radio_Number_t r = isDualRadio() ? Radio.GetStrongestReceivingRadio() : SX12XX_Radio_1;
+#if defined(MLINK_BENCH_DL_RADIO)
+        r = (SX12XX_Radio_Number_t)MLINK_BENCH_DL_RADIO; // bench: downlinks on one radio
+#endif
         if (config.GetForceTlmOff())
             r = SX12XX_Radio_NONE;
+#if defined(BENCH_STATS)
+        benchTkN[miss]++; benchTkSum[miss] += dt;
+        if (dt < benchTkMin[miss]) benchTkMin[miss] = dt;
+        if (dt > benchTkMax[miss]) benchTkMax[miss] = dt;
+        if (r == SX12XX_Radio_2) benchTkR2[miss]++;
+#endif
         if (mlen)
         {
             Radio.TxLen = mlen;
@@ -881,6 +897,9 @@ static void ICACHE_RAM_ATTR updateDiversity()
 
 void ICACHE_RAM_ATTR HWtimerCallbackTock()
 {
+#if defined(BENCH_STATS) && defined(MLINK)
+    benchTockUs = micros();
+#endif
     PFDloop.intEvent(micros()); // our internal osc just fired
 
     if (ExpressLRS_currAirRate_Modparams->numOfSends > 1 && !(OtaNonce % ExpressLRS_currAirRate_Modparams->numOfSends))
@@ -1411,8 +1430,14 @@ bool ICACHE_RAM_ATTR RXdoneISR(SX12xxDriverCommon::rx_status const status)
     return false;
 }
 
+#if defined(BENCH_STATS)
+volatile uint32_t benchRxTxDone;
+#endif
 void ICACHE_RAM_ATTR TXdoneISR()
 {
+#if defined(BENCH_STATS)
+    benchRxTxDone++;
+#endif
     Radio.RXnb();
     LbtCcaTimerStart();
 #if defined(DEBUG_RX_SCOREBOARD)
@@ -2316,7 +2341,8 @@ void loop()
                 SERIAL_PROTOCOL_TX.printf("#RXM fIn=%u fOut=%u fBad=%u strIn=%u strSent=%u sup=%u relIn=%u relOut=%u seg=%u retx=%u pTx=%u pRx=%u dMiss=%u relDropFull=%u txCum=%u rxCum=%u rxBm=%04x nextSeq=%u dup=%u\n", mlinkEp->st.framesIn, mlinkEp->st.framesOut, mlinkEp->st.framesBad, mlinkEp->st.strIn, mlinkEp->st.strSent, mlinkEp->st.strSuperseded, mlinkEp->st.relBytesIn, mlinkEp->st.relBytesOut, mlinkEp->st.segSent, mlinkEp->st.segRetx, mlinkEp->st.pktTx, mlinkEp->st.pktRx, mlinkEp->st.deltaMiss, mlinkEp->st.relDropFull, mlinkEp->st.dbgTxCum, mlinkEp->st.dbgRxCum, mlinkEp->st.dbgRxBm, mlinkEp->st.dbgNextSeq, mlinkEp->st.segDupRx);
             if (mlinkEp) SERIAL_PROTOCOL_TX.printf("#RXZ fullRx=%u deltaRx=%u miss=%u lastMiss=%08x ackBitsRx=%u resets=%u\n", (unsigned)mlinkEp->st.dbgFullRx, (unsigned)mlinkEp->st.dbgDeltaRx, (unsigned)mlinkEp->st.deltaMiss, (unsigned)mlinkEp->st.dbgMissInfo, (unsigned)mlinkEp->st.dbgAckBits, (unsigned)mlinkEp->st.deltaResets);
             { const MlinkSwStats w = MlinkSwitchStats(); SERIAL_PROTOCOL_TX.printf("#RXW sched=%u ign=%u appl=%u pend=%d pn=%u nonce=%u\n", (unsigned)w.sched, (unsigned)w.ignored, (unsigned)w.applied, (int)w.pendRate, (unsigned)w.pendNonce, (unsigned)(OtaNonce & 0xFF)); }
-            { const MlinkPcrStats p = MlinkPcrStatsGet(); SERIAL_PROTOCOL_TX.printf("#RXP txPlain=%u txLi=%u rxPlain=%u rxLi=%u toLi=%u loss=%u li=%d hold=%u rxB=%u\n", (unsigned)p.txPlain, (unsigned)p.txLi, (unsigned)p.rxPlain, (unsigned)p.rxLi, (unsigned)p.toLi, (unsigned)p.lossPm, (int)p.li, (unsigned)p.holdMs, (unsigned)p.rxBytes); }
+            { SERIAL_PROTOCOL_TX.printf("#RXT ok n=%u avg=%u min=%u max=%u r2=%u | miss n=%u avg=%u min=%u max=%u r2=%u\n", (unsigned)benchTkN[0], (unsigned)(benchTkN[0] ? benchTkSum[0] / benchTkN[0] : 0), (unsigned)benchTkMin[0], (unsigned)benchTkMax[0], (unsigned)benchTkR2[0], (unsigned)benchTkN[1], (unsigned)(benchTkN[1] ? benchTkSum[1] / benchTkN[1] : 0), (unsigned)benchTkMin[1], (unsigned)benchTkMax[1], (unsigned)benchTkR2[1]); }
+            { const MlinkPcrStats p = MlinkPcrStatsGet(); SERIAL_PROTOCOL_TX.printf("#RXP txPlain=%u txLi=%u rxPlain=%u rxLi=%u toLi=%u lp=%u ll=%u li=%d probe=%u rxB=%u fbL=%u sM=%u txDone=%u txCalls=%u txTo=%u fromRx=%u fromFs=%u fromStby=%u\n", (unsigned)p.txPlain, (unsigned)p.txLi, (unsigned)p.rxPlain, (unsigned)p.rxLi, (unsigned)p.toLi, (unsigned)p.lossPlainPm, (unsigned)p.lossLiPm, (int)p.li, (unsigned)p.probeMs, (unsigned)p.rxBytes, (unsigned)p.fbLost, (unsigned)p.sentMiss, (unsigned)benchRxTxDone, (unsigned)Radio.benchTxCalls, (unsigned)Radio.benchTxTimeout, (unsigned)Radio.benchTxFromMode[SX1280_MODE_RX_CONT], (unsigned)Radio.benchTxFromMode[SX1280_MODE_FS], (unsigned)Radio.benchTxFromMode[SX1280_MODE_STDBY_RC]); }
 #endif
             SERIAL_PROTOCOL_TX.printf("#RXH irq=%u early=%u len/8: %u %u %u %u %u %u %u %u %u nonce=%u fhss=%u\n", (unsigned)benchRxIrq, (unsigned)benchRxEarly,
                 (unsigned)benchRxLenHist[0], (unsigned)benchRxLenHist[1], (unsigned)benchRxLenHist[2], (unsigned)benchRxLenHist[3],
