@@ -1,0 +1,6 @@
+tx build rc=0
+rx build rc=0
+# rate 12 at 1795613214
+{"label": "guard1-r12", "profile": "light", "loss": 0.0, "burst": "", "msgs_per_s": 40.7, "att_hz": 3.7, "gpi_hz": 1.9, "sys_status_hz": 0.97, "hb_max_gap_s": 1.12, "age_p50_ms": 195, "age_p95_ms": 430, "bad_data": 17949, "types": 32, "cmd_rtt_p50_ms": 398, "cmd_rtt_p95_ms": 510, "cmd_lost": 0, "param_s": 89.9, "param_got": 1369, "param_total": 1369, "mission_s": 34.4, "mission_ok": true, "mission_ack": 0, "mission_items": 100, "mission_seq_errs": 0, "mission_sent": 100}
+# rate 13 at 1795613390
+{"label": "guard1-r13", "profile": "light", "loss": 0.0, "burst": "", "msgs_per_s": 31.4, "att_hz": 2.7, "gpi_hz": 1.8, "sys_status_hz": 0.93, "hb_max_gap_s": 1.34, "age_p50_ms": 353, "age_p95_ms": 882, "bad_data": 23547, "types": 32, "cmd_rtt_p50_ms": 556, "cmd_rtt_p95_ms": 849, "cmd_lost": 0, "param_s": 90.1, "param_got": 636, "param_total": 1369, "mission_s": 60.6, "mission_ok": false, "mission_ack": -1, "mission_items": 100, "mission_seq_errs": 0, "mission_sent": 85}

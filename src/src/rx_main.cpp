@@ -2306,8 +2306,8 @@ void loop()
             SERIAL_PROTOCOL_TX.printf("#RX t=%lu cs=%d rate=%u lq=%u rssi=%d snr=%d proto=%u tlm=%u\n", now, (int)connectionState,
                 (unsigned)ExpressLRS_currAirRate_Modparams->index, linkStats.uplink_Link_quality, linkStats.uplink_RSSI_1,
                 linkStats.uplink_SNR, (unsigned)config.GetSerialProtocol(), (unsigned)ExpressLRS_currTlmDenom);
-            SERIAL_PROTOCOL_TX.printf("#RXD mlinkOk=%u stdOk=%u crcFail=%u hwFail=%u lastLen=%u pfd=%d\n", (unsigned)benchRxMlinkOk,
-                (unsigned)benchRxStdOk, (unsigned)benchRxCrcFail, (unsigned)benchRxHwFail, (unsigned)benchRxLastLen, (int)PfdPrevRawOffset);
+            SERIAL_PROTOCOL_TX.printf("#RXD mlinkOk=%u stdOk=%u crcFail=%u hwFail=%u lastLen=%u pfd=%d fc=%d fc2=%d\n", (unsigned)benchRxMlinkOk,
+                (unsigned)benchRxStdOk, (unsigned)benchRxCrcFail, (unsigned)benchRxHwFail, (unsigned)benchRxLastLen, (int)PfdPrevRawOffset, (int)FreqCorrection, (int)FreqCorrection_2);
             SERIAL_PROTOCOL_TX.printf("#RXA rssi1=%d rssi2=%d ant=%u\n", (int)(int8_t)linkStats.uplink_RSSI_1, (int)(int8_t)linkStats.uplink_RSSI_2, (unsigned)linkStats.active_antenna);
 #if defined(MLINK)
             if (mlinkEp)
