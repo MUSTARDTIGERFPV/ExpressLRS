@@ -9,3 +9,4 @@ export PLATFORMIO_BUILD_DIR="$W\.pio-$ROLE" ELRS_UNIFIED_CONFIG=$CFG PLATFORMIO_
 $PIO run -e $ENV > ../build_$ROLE.log 2>&1; rc=$?
 echo "$ROLE build rc=$rc"; grep -E "error:|Error " ../build_$ROLE.log | head -5
 ls -la "../.pio-$ROLE/$ENV/firmware.bin" 2>/dev/null
+exit $rc

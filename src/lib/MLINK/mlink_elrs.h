@@ -19,6 +19,9 @@ uint32_t MlinkFrameUs();
 bool MlinkTxScheduleSwitch(uint8_t rateIdx, uint32_t nonceNow, uint8_t inFrames);
 int16_t MlinkSwitchDue(uint32_t nonce);
 int16_t MlinkPendingSwitch();
+// switch bookkeeping (bench): announcements scheduled / ignored (one already pending) / applied, and the pending one
+struct MlinkSwStats { uint32_t sched, ignored, applied; int16_t pendRate; uint8_t pendNonce; };
+MlinkSwStats MlinkSwitchStats();
 // TX: a GCS-side 'pin rate' command (see MlinkEndpoint::localRateCmd): rate index, -1 = auto, -2 = none
 int16_t MlinkTakeLocalRateCmd();
 // TX bench: injected packet loss (COMMAND_LONG 31011 to component 68, param1 = %); true = drop this packet

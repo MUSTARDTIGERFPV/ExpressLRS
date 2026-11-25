@@ -1812,6 +1812,7 @@ void loop()
       if (mlinkEp)
         TxUSB->printf("#TXM fIn=%u fOut=%u fBad=%u strIn=%u strSent=%u sup=%u relIn=%u relOut=%u seg=%u retx=%u pTx=%u pRx=%u dMiss=%u relDropFull=%u txCum=%u rxCum=%u rxBm=%04x nextSeq=%u dup=%u\n", mlinkEp->st.framesIn, mlinkEp->st.framesOut, mlinkEp->st.framesBad, mlinkEp->st.strIn, mlinkEp->st.strSent, mlinkEp->st.strSuperseded, mlinkEp->st.relBytesIn, mlinkEp->st.relBytesOut, mlinkEp->st.segSent, mlinkEp->st.segRetx, mlinkEp->st.pktTx, mlinkEp->st.pktRx, mlinkEp->st.deltaMiss, mlinkEp->st.relDropFull, mlinkEp->st.dbgTxCum, mlinkEp->st.dbgRxCum, mlinkEp->st.dbgRxBm, mlinkEp->st.dbgNextSeq, mlinkEp->st.segDupRx);
             if (mlinkEp) TxUSB->printf("#TXZ fullRx=%u deltaRx=%u miss=%u lastMiss=%08x ackBitsRx=%u resets=%u\n", (unsigned)mlinkEp->st.dbgFullRx, (unsigned)mlinkEp->st.dbgDeltaRx, (unsigned)mlinkEp->st.deltaMiss, (unsigned)mlinkEp->st.dbgMissInfo, (unsigned)mlinkEp->st.dbgAckBits, (unsigned)mlinkEp->st.deltaResets);
+            { const MlinkSwStats w = MlinkSwitchStats(); TxUSB->printf("#TXW sched=%u ign=%u appl=%u pend=%d pn=%u nonce=%u\n", (unsigned)w.sched, (unsigned)w.ignored, (unsigned)w.applied, (int)w.pendRate, (unsigned)w.pendNonce, (unsigned)(OtaNonce & 0xFF)); }
 #if defined(MLINK_BENCH_BURST)
             TxUSB->printf("#TXB bursts=%u us=%u\n", (unsigned)MlinkBenchBurstCount(), (unsigned)MlinkBenchBurstUs());
 #endif
@@ -1840,10 +1841,12 @@ void loop()
 #if defined(MLINK) && !defined(MLINK_SWITCH_TEST)
     mlinkAutoRate(millis());
     {
-      // rendezvous: after losing the link on an adapted rate, go back to the start rate, where the RX looks first
+      // rendezvous: after losing the link on an adapted or pinned rate, go back to the start rate, where the RX looks
+      // first (a pinned rate is re-applied by mlinkAutoRate once connected: acquisition at a slow rate takes minutes,
+      // the sync channel comes round once per FHSS cycle)
       static uint32_t mlinkDiscSince = 0;
       const uint32_t nowMs = millis();
-      const uint8_t meet = mlinkPinnedRate >= 0 ? (uint8_t)mlinkPinnedRate : config.GetRate();
+      const uint8_t meet = config.GetRate();
       if (OtaIsMlink && connectionState == disconnected && ExpressLRS_currAirRate_Modparams->index != meet)
       {
         if (!mlinkDiscSince)
