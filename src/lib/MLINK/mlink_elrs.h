@@ -23,6 +23,12 @@ int16_t MlinkPendingSwitch();
 int16_t MlinkTakeLocalRateCmd();
 // TX bench: injected packet loss (COMMAND_LONG 31011 to component 68, param1 = %); true = drop this packet
 bool MlinkInjectLoss();
+#if defined(MLINK_BENCH_BURST)
+// TX bench: arm a co-located burst for the uplink of len bytes about to be sent (call right before TXnb)
+void MlinkBenchBurstArm(uint8_t len);
+uint32_t MlinkBenchBurstCount();
+uint32_t MlinkBenchBurstUs();
+#endif
 uint8_t MlinkInjectedLossPct();
 // frame mode: TX pads a SYNC to this length (and plans the next frame with the default grant)
 uint8_t MlinkSyncPadLen();

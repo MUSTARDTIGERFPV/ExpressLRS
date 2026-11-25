@@ -859,6 +859,14 @@ void ICACHE_RAM_ATTR SendRCdataToRF()
       benchTxLen = mlinkLen;
 #endif
       Radio.TxLen = mlinkLen;
+#if defined(MLINK_BENCH_BURST)
+#if !defined(MLINK_BENCH_LINKRADIO) || MLINK_BENCH_LINKRADIO == 1
+      transmittingRadio = SX12XX_Radio_1; // radio 2 is the co-located burst source
+#else
+      transmittingRadio = SX12XX_Radio_2; // radio 1 is the co-located burst source
+#endif
+      MlinkBenchBurstArm(mlinkLen);
+#endif
       Radio.TXnb(mlinkPkt, false, mlinkPkt, transmittingRadio);
       return;
     }
@@ -1803,6 +1811,10 @@ void loop()
 #if defined(MLINK)
       if (mlinkEp)
         TxUSB->printf("#TXM fIn=%u fOut=%u fBad=%u strIn=%u strSent=%u sup=%u relIn=%u relOut=%u seg=%u retx=%u pTx=%u pRx=%u dMiss=%u relDropFull=%u txCum=%u rxCum=%u rxBm=%04x nextSeq=%u dup=%u\n", mlinkEp->st.framesIn, mlinkEp->st.framesOut, mlinkEp->st.framesBad, mlinkEp->st.strIn, mlinkEp->st.strSent, mlinkEp->st.strSuperseded, mlinkEp->st.relBytesIn, mlinkEp->st.relBytesOut, mlinkEp->st.segSent, mlinkEp->st.segRetx, mlinkEp->st.pktTx, mlinkEp->st.pktRx, mlinkEp->st.deltaMiss, mlinkEp->st.relDropFull, mlinkEp->st.dbgTxCum, mlinkEp->st.dbgRxCum, mlinkEp->st.dbgRxBm, mlinkEp->st.dbgNextSeq, mlinkEp->st.segDupRx);
+            if (mlinkEp) TxUSB->printf("#TXZ fullRx=%u deltaRx=%u miss=%u lastMiss=%08x ackBitsRx=%u resets=%u\n", (unsigned)mlinkEp->st.dbgFullRx, (unsigned)mlinkEp->st.dbgDeltaRx, (unsigned)mlinkEp->st.deltaMiss, (unsigned)mlinkEp->st.dbgMissInfo, (unsigned)mlinkEp->st.dbgAckBits, (unsigned)mlinkEp->st.deltaResets);
+#if defined(MLINK_BENCH_BURST)
+            TxUSB->printf("#TXB bursts=%u us=%u\n", (unsigned)MlinkBenchBurstCount(), (unsigned)MlinkBenchBurstUs());
+#endif
 #endif
       TxUSB->printf("#TOA");
       for (int l = 13; l < 256; l++)

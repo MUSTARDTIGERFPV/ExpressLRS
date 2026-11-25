@@ -37,6 +37,8 @@ struct MlinkRateTab
 {
     bool valid;
     uint8_t rateIdx, maxLen;
+    uint8_t sf, preamble; // modulation, kept for bench timing
+    uint32_t bwHz;
     uint32_t frameUs;
     uint32_t toa[256];     // us; uint16 wrapped at 65.5 ms (SF7/406k 128 B = 77.6 ms looked like 12 ms)
     uint8_t upMaxFor[256]; // by grant
@@ -90,6 +92,9 @@ void MlinkPrepareRate(uint8_t rateIdx, uint8_t sf, uint8_t crLi, uint8_t preambl
     air.cr = crLi == 0x07 ? 4 : crLi == 0x06 ? 2 : crLi == 0x05 ? 1 : crLi;
     t->rateIdx = rateIdx;
     t->maxLen = len;
+    t->sf = sf;
+    t->preamble = preamble;
+    t->bwHz = bwHz;
     t->frameUs = frame;
     for (uint16_t l = 0; l < 256; l++)
         t->toa[l] = mlinkToaUs(air, l);
@@ -241,6 +246,71 @@ bool ICACHE_RAM_ATTR MlinkInjectLoss()
 }
 uint8_t MlinkInjectedLossPct() { return injLossPct; }
 
+#if defined(MLINK_BENCH_BURST)
+#include "esp_timer.h"
+#include "SX1280Driver.h"
+extern SX1280Driver Radio;
+// time from TXnb() to the first preamble symbol on the air (TX startup, measured ~300-450 us on the SuperP)
+#ifndef MLINK_BENCH_TXSTART_US
+#define MLINK_BENCH_TXSTART_US 350
+#endif
+#if !defined(MLINK_BENCH_LINKRADIO) || MLINK_BENCH_LINKRADIO == 1
+#define BURST_RADIO SX12XX_Radio_2
+#else
+#define BURST_RADIO SX12XX_Radio_1
+#endif
+static volatile uint32_t burstUs = 0, burstCount = 0;
+static volatile uint8_t burstPct = 0;
+static esp_timer_handle_t tOn = nullptr, tOff = nullptr;
+static void burstOff(void *) { Radio.BenchCwOff(BURST_RADIO); }
+static void burstOn(void *)
+{
+    Radio.BenchCwOn(BURST_RADIO);
+    esp_timer_start_once(tOff, burstUs);
+    burstCount++;
+}
+uint32_t MlinkBenchBurstCount() { return burstCount; }
+uint32_t MlinkBenchBurstUs() { return burstUs; }
+void MlinkBenchBurstArm(uint8_t len)
+{
+#if defined(MLINK_BENCH_LINK_RAW)
+    // bench: link radio turned down, burst radio at full power, so the burst always arrives stronger than the link
+    Radio.BenchSetPower(BURST_RADIO == SX12XX_Radio_1 ? SX12XX_Radio_2 : SX12XX_Radio_1, MLINK_BENCH_LINK_RAW);
+    Radio.BenchSetPower(BURST_RADIO, 31);
+#endif
+    if (mlinkEp && mlinkEp->localBurstPct >= 0)
+    {
+        burstUs = mlinkEp->localBurstUs;
+        burstPct = mlinkEp->localBurstPct;
+        mlinkEp->localBurstPct = -1;
+    }
+    if (!burstUs || !burstPct)
+        return;
+    if (!tOn)
+    {
+        esp_timer_create_args_t a = {};
+        a.callback = burstOn; a.name = "bOn";
+        esp_timer_create(&a, &tOn);
+        a.callback = burstOff; a.name = "bOff";
+        esp_timer_create(&a, &tOff);
+    }
+    injRng ^= injRng << 13; injRng ^= injRng >> 17; injRng ^= injRng << 5;
+    if ((injRng % 100) >= burstPct)
+        return;
+    // payload window on the air: after preamble + sync (+2 symbols margin), the burst must end before the packet ends
+    const uint32_t tsUs = (uint32_t)(((uint64_t)1 << cur->sf) * 1000000ull / cur->bwHz);
+    const uint32_t preUs = (cur->preamble + (cur->sf <= 6 ? 7 : 5) + 2) * tsUs;
+    const uint32_t toa = MlinkToaUs(len);
+    if (toa <= preUs + burstUs + tsUs)
+        return;
+    const uint32_t span = toa - preUs - burstUs;
+    injRng ^= injRng << 13; injRng ^= injRng >> 17; injRng ^= injRng << 5;
+    const uint32_t start = MLINK_BENCH_TXSTART_US + preUs + (injRng % span);
+    esp_timer_stop(tOn);
+    esp_timer_start_once(tOn, start);
+}
+#endif
+
 int16_t MlinkTakeLocalRateCmd()
 {
     if (!mlinkEp)
@@ -315,6 +385,17 @@ uint8_t ICACHE_RAM_ATTR MlinkBuildUplink(uint8_t *pkt, const uint8_t *rcBlock)
     const uint8_t gNext = cur->grantFor[upNext];
     // this frame's uplink must fit the grant announced last frame
     uint16_t len = mlinkEp->buildPacket(pkt, cur->upMaxFor[txCurGrant], millis(), gNext);
+#if defined(MLINK_BENCH_PADUP)
+    {
+        // bench: every uplink as long as this frame allows (END chunk + zeros), so test packets are equal length
+        const uint16_t padTo = cur->upMaxFor[txCurGrant];
+        if (len < padTo)
+        {
+            memset(pkt + len - 2, 0, padTo - len + 2);
+            len = padTo;
+        }
+    }
+#endif
     txCurGrant = gNext;
     MLINK_UNLOCK();
     MlinkCrcSet(pkt, len);

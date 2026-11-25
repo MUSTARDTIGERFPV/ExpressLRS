@@ -1,4 +1,9 @@
 #include "common.h"
+#if defined(MLINK_BENCH_CR)
+#define MLINK_CR(x) (MLINK_BENCH_CR) // bench: one CR for every MLINK rate
+#else
+#define MLINK_CR(x) (x)
+#endif
 #include "OTA.h"
 
 #if defined(RADIO_SX127X)
@@ -44,10 +49,10 @@ expresslrs_mod_settings_s ExpressLRS_AirRateConfig[RATE_MAX] = {
     // PayloadLength = max explicit-header length. The TLM ratio field is ignored by the frame-mode paths.
    // hop every frame: a disconnected RX waits on the sync channel, which the TX visits once per pass over all channels,
    // so acquisition time = channels x hop interval x frame (M20: 1.6 s instead of 6.4 s)
-   ,{10, RadioBandMod::Combined::LORA_2G4, RATE_MLINK_2G4_M20,   SX1280_LORA_BW_0800, SX1280_LORA_SF5, SX1280_LORA_CR_4_8, 12, TLM_RATIO_1_2, 1,  20000, 128, 1}
-   ,{11, RadioBandMod::Combined::LORA_2G4, RATE_MLINK_2G4_M60,   SX1280_LORA_BW_0400, SX1280_LORA_SF6, SX1280_LORA_CR_4_6, 12, TLM_RATIO_1_2, 1,  60000, 128, 1}
-   ,{12, RadioBandMod::Combined::LORA_2G4, RATE_MLINK_2G4_M100,  SX1280_LORA_BW_0400, SX1280_LORA_SF7, SX1280_LORA_CR_4_6, 12, TLM_RATIO_1_2, 1, 100000, 128, 1}
-   ,{13, RadioBandMod::Combined::LORA_2G4, RATE_MLINK_2G4_M150,  SX1280_LORA_BW_0400, SX1280_LORA_SF8, SX1280_LORA_CR_4_6, 12, TLM_RATIO_1_2, 1, 150000, 128, 1}
+   ,{10, RadioBandMod::Combined::LORA_2G4, RATE_MLINK_2G4_M20,   SX1280_LORA_BW_0800, SX1280_LORA_SF5, MLINK_CR(SX1280_LORA_CR_4_7), 12, TLM_RATIO_1_2, 1,  20000, 128, 1}
+   ,{11, RadioBandMod::Combined::LORA_2G4, RATE_MLINK_2G4_M60,   SX1280_LORA_BW_0400, SX1280_LORA_SF6, MLINK_CR(SX1280_LORA_CR_LI_4_8), 12, TLM_RATIO_1_2, 1,  60000, 128, 1}
+   ,{12, RadioBandMod::Combined::LORA_2G4, RATE_MLINK_2G4_M100,  SX1280_LORA_BW_0400, SX1280_LORA_SF7, MLINK_CR(SX1280_LORA_CR_LI_4_8), 12, TLM_RATIO_1_2, 1, 100000, 128, 1}
+   ,{13, RadioBandMod::Combined::LORA_2G4, RATE_MLINK_2G4_M150,  SX1280_LORA_BW_0400, SX1280_LORA_SF8, MLINK_CR(SX1280_LORA_CR_LI_4_8), 12, TLM_RATIO_1_2, 1, 150000, 128, 1}
 #endif
 };
 

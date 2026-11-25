@@ -139,6 +139,37 @@ transitioning from FS mode and the other from Standby mode. This causes the tx d
     return true;
 }
 
+#if defined(MLINK_BENCH_BURST)
+void SX1280Driver::BenchCwOn(SX12XX_Radio_Number_t r)
+{
+    uint8_t buffer;
+    RFAMP.TXenable(r);
+#if defined(MLINK_BENCH_BURST_CW)
+    hal.WriteCommand(SX1280_RADIO_SET_TXCONTINUOUSWAVE, &buffer, 0, r);
+#else
+    // continuous LoRa preamble: chirps at the radio's own SF/BW, the worst case for a LoRa receiver (CW is de-chirped
+    // into every bin and costs it almost nothing)
+    hal.WriteCommand(SX1280_RADIO_SET_TXCONTINUOUSPREAMBLE, &buffer, 0, r);
+#endif
+}
+
+void SX1280Driver::BenchSetPower(SX12XX_Radio_Number_t r, uint8_t raw)
+{
+    uint8_t buf[2] = { raw, (uint8_t)SX1280_RADIO_RAMP_04_US };
+    hal.WriteCommand(SX1280_RADIO_SET_TXPARAMS, buf, sizeof(buf), r);
+}
+
+void SX1280Driver::BenchCwOff(SX12XX_Radio_Number_t r)
+{
+    uint8_t buf = SX1280_MODE_FS;
+    hal.WriteCommand(SX1280_RADIO_SET_FS, &buf, 0, r);
+    if (r == SX12XX_Radio_2 && GPIO_PIN_TX_ENABLE_2 != UNDEF_PIN)
+        digitalWrite(GPIO_PIN_TX_ENABLE_2, LOW);
+    if (r == SX12XX_Radio_1 && GPIO_PIN_TX_ENABLE != UNDEF_PIN)
+        digitalWrite(GPIO_PIN_TX_ENABLE, LOW);
+}
+#endif
+
 void SX1280Driver::startCWTest(uint32_t freq, SX12XX_Radio_Number_t radioNumber)
 {
     uint8_t buffer;         // we just need a buffer for the write command

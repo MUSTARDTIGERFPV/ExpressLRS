@@ -47,7 +47,8 @@ struct MlinkStats
     uint32_t framesIn, framesOut, framesBad, rawFrames;
     uint32_t relDropFull;               // reliable records refused (ingress buffer full)
     uint64_t strAgeSumMs;               // sum of queue age of sent stream records
-    uint32_t strDelta, strFull, deltaMiss, strBytes, strRawBytes;
+    uint32_t strDelta, strFull, deltaMiss, strBytes, strRawBytes, deltaResets, segDupSent;
+    uint32_t dbgMissInfo; uint32_t dbgAckBits, dbgFullRx, dbgDeltaRx; // last miss: slot<<24|ver<<20|back<<16|ring vers (4x4 bits, 0xF=empty)
     uint8_t dbgTxCum, dbgRxCum, dbgNextSeq; uint16_t dbgRxBm;  // last ack sent / received, sender next seq // delta coding: chunks, misses, bytes on air vs full
 };
 
@@ -197,6 +198,9 @@ public:
     uint32_t bulkBacklog() const { return qLo.size(); }
     // write segment chunks into out (max bytes), returns bytes written; pktStamp = stamp of this packet
     uint16_t fill(uint8_t *out, uint16_t max, uint32_t pktStamp, MlinkStats &st, bool retxOnly = false);
+    // copies of in-flight (unacked) segments not already in this packet, newest first, into spare room: covers a lost
+    // ack without waiting a frame. Costs no airtime beyond spare room and no RAM (the copies live in the window).
+    uint16_t fillDup(uint8_t *out, uint16_t max, uint32_t pktStamp, MlinkStats &st);
     bool hasRetx() const;
     uint8_t nextSeqNo() const { return nextSeq; }
     // ack from peer, covering our packets with stamp <= coveredStamp
@@ -248,6 +252,8 @@ public:
     uint16_t fill(uint8_t *out, uint16_t max, uint32_t nowMs, MlinkStats &st);
     // the peer did (or did not) receive the packet we last sent
     void onLastPacketAck(bool got);
+    // the peer could not decode a delta (lost base, e.g. after a reboot): forget every base, send full copies again
+    void resetBases();
     uint16_t pendingBytes() const;
     bool deltaEnabled = true;
     bool prioEnabled = true; // weight queue time by message importance (HUD-critical first when the link is short)
@@ -293,6 +299,7 @@ struct MlinkPolicy
     // packet. 0 = no limit (fixed-size packets).
     uint16_t segMax = 0;
     bool retxFirst = true;  // retransmissions get the whole body before anything else
+    bool dupSpare = false;  // fill spare room with copies of unacked segments (fillDup)
     // Air side -> FC flow gate (ArduPilot RADIO_STATUS semantics, GCS_Common.cpp handle_radio_status): params/FTP
     // only flow while the last txbuf > 33; each report <50 adds 20-60 ms to every stream interval, 91-95 removes 20.
     // Gate closes above flowHi bulk bytes and reopens below flowLo; while closed report 30 once a second, then
@@ -348,6 +355,9 @@ public:
     volatile int16_t localRateCmd = -2;
     // bench: command 31011 param1 = injected loss % (both directions, applied by the TX glue); -1 = none pending
     volatile int8_t localLossCmd = -1;
+    // bench: command 31012 param1 = co-located burst length us, param2 = % of uplinks; -1 = none pending
+    volatile int32_t localBurstUs = -1;
+    volatile int8_t localBurstPct = -1;
     uint8_t ctrlIn[6], ctrlInLen = 0;
     volatile bool ctrlInNew = false;
     uint8_t lastTxbuf = 100;
@@ -363,6 +373,8 @@ private:
     MlinkStreams streams;
     MlinkStreamRx streamRx;
     bool rxSinceTx = false;
+    uint32_t lastMissSeen = 0;
+    bool deltaResetReq = false; // we missed a delta: ask the peer to resend full copies (bit 6 of the ack byte)
     bool flowClosed = false;
     uint16_t flowSlowMs = 0;   // our estimate of the FC's stream_slowdown_ms that our reports caused
     uint32_t flowNext = 0;
