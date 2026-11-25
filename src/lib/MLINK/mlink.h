@@ -174,6 +174,8 @@ public:
     // returns false if the segment could not be accepted (no space)
     void onSegment(uint8_t seq, bool bulk, const uint8_t *d, uint8_t len, MlinkStats &st);
     void ack(uint8_t &cum, uint16_t &bitmap) const;
+    // move held in-order segments into the output rings (call after the consumer frees space)
+    void drain(MlinkStats &st);
     uint8_t nextExpected() const { return next; }
     MlinkRing<MLINK_REL_RX_BUF> out;   // in-order record bytes, priority lane
     MlinkRing<MLINK_REL_RX_BUF> outLo; // bulk lane
@@ -238,6 +240,12 @@ private:
 struct MlinkPolicy
 {
     uint8_t relSharePct = 60; // when both classes are waiting, reliable gets at most this share of a packet
+    // Largest packet body (bytes after the MLINK header, before CRC) the link glue can ALWAYS give this end while it
+    // has reliable data in flight. New segments are cut to fit it, so any segment can be retransmitted in any later
+    // packet. 0 = no limit (fixed-size packets).
+    uint16_t segMax = 0;
+    bool retxFirst = true;  // retransmissions get the whole body before anything else
+    bool drainHeld = true;  // re-drain held in-order segments after the consumer frees ring space
 };
 
 class MlinkEndpoint

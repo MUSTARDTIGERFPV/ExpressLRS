@@ -310,6 +310,11 @@ void MlinkRelRx::onSegment(uint8_t seq, bool bulk, const uint8_t *d, uint8_t len
     s.bulk = bulk;
     s.len = len;
     memcpy(s.data, d, len);
+    drain(st);
+}
+
+void MlinkRelRx::drain(MlinkStats &st)
+{
     while (ro[next % MLINK_WINDOW].have)
     {
         Slot &h = ro[next % MLINK_WINDOW];
@@ -674,17 +679,22 @@ uint16_t MlinkEndpoint::buildPacket(uint8_t *pkt, uint16_t maxLen, uint32_t now,
         return h + 2; // header only; caller sized it
     uint16_t body = maxLen - h - 2, w = 0;
     uint8_t *b = pkt + h;
+    // retransmissions first, with the whole body: a missing segment holds up the peer's whole window
+    if (pol.retxFirst)
+        w += relTx.fill(b, body, stamp, st, true);
+    relTx.maxSeg = pol.segMax ? (pol.segMax > 4 ? pol.segMax - 2 : 2) : 250;
     bool relWaiting = relTx.backlog() > 0, strWaiting = streams.pendingBytes() > 0;
     if (relWaiting && strWaiting)
     {
         uint16_t relCap = (uint16_t)((uint32_t)body * pol.relSharePct / 100);
-        w += relTx.fill(b + w, relCap, stamp, st);
+        if (relCap > w)
+            w += relTx.fill(b + w, relCap - w, stamp, st);
         w += streams.fill(b + w, body - w, now, st);
         w += relTx.fill(b + w, body - w, stamp, st);
     }
     else
     {
-        w += relTx.fill(b + w, body, stamp, st);
+        w += relTx.fill(b + w, body - w, stamp, st);
         w += streams.fill(b + w, body - w, now, st);
     }
     st.pktTx++;
@@ -713,6 +723,12 @@ void MlinkEndpoint::deliverRel()
 {
     deliverLane(relRx.out);
     deliverLane(relRx.outLo);
+    if (pol.drainHeld)
+    {
+        relRx.drain(st); // segments held because a ring was full
+        deliverLane(relRx.out);
+        deliverLane(relRx.outLo);
+    }
 }
 
 void MlinkEndpoint::onPacket(const uint8_t *pkt, uint16_t len, uint32_t now)

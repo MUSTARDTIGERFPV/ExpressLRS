@@ -62,13 +62,23 @@ int main(int argc, char **argv)
     double loss = atof(argv[1]);
     unsigned seed = atoi(argv[2]);
     auto airIn = loadCapture(argv[3]), gndIn = loadCapture(argv[4]);
+    // argv[5] "var": the uplink/downlink split moves every frame (like the asymmetric frame) and the air serial side
+    // drains slowly, so segments cut for a big packet must still be retransmittable in a small one and the
+    // receiver's held segments must drain once the consumer catches up. "var0" = same without segMax (expect STALL).
+    const std::string mode = argc > 5 ? argv[5] : "";
+    const bool var = mode.rfind("var", 0) == 0;
     std::mt19937 rng(seed);
     std::uniform_real_distribution<double> u(0, 1);
     static MlinkEndpoint gnd(true), air(false);
+    if (mode == "var")
+    {
+        gnd.pol.segMax = 40 - gnd.headerLen() - 2; // smallest uplink 40 B
+        air.pol.segMax = 44 - air.headerLen() - 2;  // smallest grant 110 - 66 = 44 B
+    }
     std::vector<uint8_t> airOut, gndOut;
     size_t ai = 0, gi = 0;
     uint8_t pkt[300], buf[4096];
-    uint32_t lastChange = 0; size_t lastTotal = 0;
+    uint32_t lastChange = 0; size_t lastTotal = 0; uint32_t lastRel = 0, lastRelChange = 0;
     for (uint32_t frame = 1; frame < 400000; frame++)
     {
         uint32_t now = frame * 30;
@@ -78,7 +88,10 @@ int main(int argc, char **argv)
         k = std::min<size_t>(30, gndIn.size() - gi);
         gnd.ingress(gndIn.data() + gi, k, now); gi += k;
 
-        uint16_t ul = gnd.buildPacket(pkt, 66, now, 66);
+        // phases longer than the stall detector: a split that stays small for a while is what starved retransmissions
+        // short small-uplink phase (big grant: the air cuts big segments), then a long big-uplink phase (small grant)
+        uint16_t upLen = !var ? 66 : (frame % 5300 < 300) ? (uint16_t)(40 + rng() % 9) : (uint16_t)(56 + rng() % 11);
+        uint16_t ul = gnd.buildPacket(pkt, upLen, now, var ? 110 - upLen : 66);
         if (getenv("DUMP") && frame < 4)
         {
             printf("frame %u uplink %u B:", frame, ul);
@@ -93,11 +106,28 @@ int main(int argc, char **argv)
             if (u(rng) >= loss) gnd.onPacket(pkt, dl, now);
         }
         uint16_t n;
-        while ((n = air.egressRead(buf, sizeof(buf))) > 0) airOut.insert(airOut.end(), buf, buf + n);
+        if (var)
+        {
+            if (frame % 4 == 0) // slow FC side: 120 B every 4 frames (1 kB/s)
+                if ((n = air.egressRead(buf, 120)) > 0) airOut.insert(airOut.end(), buf, buf + n);
+        }
+        else
+            while ((n = air.egressRead(buf, sizeof(buf))) > 0) airOut.insert(airOut.end(), buf, buf + n);
         while ((n = gnd.egressRead(buf, sizeof(buf))) > 0) gndOut.insert(gndOut.end(), buf, buf + n);
         size_t total = airOut.size() + gndOut.size();
         if (total != lastTotal) { lastTotal = total; lastChange = frame; }
-        bool done = ai == airIn.size() && gi == gndIn.size() && air.relBacklog() == 0 && gnd.relBacklog() == 0;
+        // reliable lanes must keep moving on their own: streams flowing must not hide a stuck window
+        uint32_t relDone = air.st.relBytesOut + gnd.st.relBytesOut;
+        if (relDone != lastRel || (air.relBacklog() == 0 && gnd.relBacklog() == 0)) { lastRel = relDone; lastRelChange = frame; }
+        if (frame - lastRelChange > 1500)
+        {
+            printf("STALL(reliable) frame %u: air relBacklog %u gnd relBacklog %u, no reliable delivery for 1500 frames\n", frame,
+                   air.relBacklog(), gnd.relBacklog());
+            return 1;
+        }
+        if (var && frame - lastChange > 100 && air.egressAvail())
+            lastChange = frame; // slow consumer still has bytes to read: not a stall
+        bool done = ai == airIn.size() && gi == gndIn.size() && air.egressAvail() == 0 && air.relBacklog() == 0 && gnd.relBacklog() == 0;
         if (done) break;
         if (frame - lastChange > 3000)
         {

@@ -166,7 +166,7 @@ int main(int argc, char **argv)
     uint8_t upSharePct = 50;
     unsigned seed = 1;
     std::string model = "mlink";
-    bool deltaOn = true;
+    bool deltaOn = true, segMaxOn = true, retxFirst = true, drainHeld = true;
     uint32_t stockRate = 333; uint8_t stockB = 10; bool stockHandset = true;
     for (int i = 1; i + 1 < argc; i += 2)
     {
@@ -186,6 +186,9 @@ int main(int argc, char **argv)
         else if (k == "--seed") seed = atoi(v.c_str());
         else if (k == "--model") model = v;
         else if (k == "--delta") deltaOn = atoi(v.c_str());
+        else if (k == "--segmax") segMaxOn = atoi(v.c_str());
+        else if (k == "--retx-first") retxFirst = atoi(v.c_str());
+        else if (k == "--drain") drainHeld = atoi(v.c_str());
         else if (k == "--rate") stockRate = atoi(v.c_str());
         else if (k == "--ota") stockB = atoi(v.c_str()) == 8 ? 10 : 5;
         else if (k == "--handset") stockHandset = atoi(v.c_str());
@@ -201,6 +204,18 @@ int main(int argc, char **argv)
     const uint16_t upMin = ground.headerLen() + 2;
     fprintf(stderr, "frame %u us, budget %u us, upMin %u B (%u us), all-down grant %u B\n", frameUs, budget, upMin,
             mlinkToaUs(lora, upMin), mlinkMaxPayload(lora, budget - mlinkToaUs(lora, upMin)));
+    {
+        // Guaranteed bodies while both ends are busy: the uplink at its shared cap, and the downlink grant that leaves.
+        // Segments must fit these or a retransmission can be starved forever when the split moves.
+        uint32_t capShared = std::min<uint32_t>(std::max<uint32_t>(mlinkMaxPayload(lora, budget * upSharePct / 100), upMin), MLINK_MAX_PKT);
+        uint32_t grantMin = std::min<uint32_t>(mlinkMaxPayload(lora, budget - mlinkToaUs(lora, capShared)), 255);
+        ground.pol.segMax = capShared > ground.headerLen() + 2u ? capShared - ground.headerLen() - 2 : 4;
+        air.pol.segMax = grantMin > air.headerLen() + 2u ? grantMin - air.headerLen() - 2 : 4;
+        if (!segMaxOn) ground.pol.segMax = air.pol.segMax = 0;
+        ground.pol.retxFirst = air.pol.retxFirst = retxFirst;
+        ground.pol.drainHeld = air.pol.drainHeld = drainHeld;
+        fprintf(stderr, "segMax ground %u air %u retxFirst %d drain %d\n", ground.pol.segMax, air.pol.segMax, retxFirst, drainHeld);
+    }
 
     int sitl = -1;
     for (int tries = 0; sitl < 0 && tries < 50; tries++) { sitl = tcpConnect(sitlHost.c_str(), sitlPort); if (sitl < 0) usleep(200000); }
