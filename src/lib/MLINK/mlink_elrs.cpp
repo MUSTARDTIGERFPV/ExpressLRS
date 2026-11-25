@@ -38,6 +38,7 @@ struct MlinkRateTab
     bool valid;
     uint8_t rateIdx, maxLen;
     uint8_t sf, preamble; // modulation, kept for bench timing
+    uint32_t guardUs;     // end-of-frame guard: at least 4 symbols (the LI ToA formula runs ~1.3 symbols short at SF8)
     uint32_t bwHz;
     uint32_t frameUs;
     uint32_t toa[256];     // us; uint16 wrapped at 65.5 ms (SF7/406k 128 B = 77.6 ms looked like 12 ms)
@@ -97,12 +98,16 @@ void MlinkPrepareRate(uint8_t rateIdx, uint8_t sf, uint8_t crLi, uint8_t preambl
     t->preamble = preamble;
     t->bwHz = bwHz;
     t->frameUs = frame;
+    {
+        const uint32_t ts = (uint32_t)(((uint64_t)1 << sf) * 1000000ull / bwHz);
+        t->guardUs = 4 * ts > MLINK_GUARD_US ? 4 * ts : MLINK_GUARD_US;
+    }
     for (uint16_t l = 0; l < 256; l++)
         t->toa[l] = mlinkToaUs(air, l);
     const uint8_t gMin = (uint8_t)(5 + 4 + 2 + 3); // air header + CRC + a little body
     for (uint16_t G = 0; G <= len; G++)
     {
-        int32_t dlStart = (int32_t)frame - MLINK_GUARD_US - (int32_t)t->toa[G];
+        int32_t dlStart = (int32_t)frame - (int32_t)t->guardUs - (int32_t)t->toa[G];
         uint8_t best = 0;
         for (uint16_t L = 1; L <= len; L++)
             if ((int32_t)t->toa[L] + MLINK_TURN_US <= dlStart)
@@ -123,7 +128,7 @@ void MlinkPrepareRate(uint8_t rateIdx, uint8_t sf, uint8_t crLi, uint8_t preambl
     // when both ends are busy the uplink gets at most half of the frame's airtime
     t->upShareCap = upMinLen;
     for (uint16_t L = upMinLen; L <= t->upCap; L++)
-        if (t->toa[L] <= (frame - MLINK_GUARD_US - MLINK_TURN_US) / 2)
+        if (t->toa[L] <= (frame - t->guardUs - MLINK_TURN_US) / 2)
             t->upShareCap = (uint8_t)L;
     const uint8_t gBusy = t->grantFor[t->upShareCap];
     t->segGround = (uint16_t)(t->upShareCap - 11 - 4 - 2);
@@ -189,7 +194,7 @@ uint32_t ICACHE_RAM_ATTR MlinkRxNextTickOffsetUs()
     if (rxGrantThis > cur->maxLen || rxGrantThis == 0)
         rxGrantThis = cur->gDef;
     // tick offset from the tock: tock is TOCK_LEAD before the uplink, the downlink goes on air DL_LATENCY after the tick
-    int32_t dlStart = (int32_t)cur->frameUs - MLINK_GUARD_US - (int32_t)cur->toa[rxGrantThis];
+    int32_t dlStart = (int32_t)cur->frameUs - (int32_t)cur->guardUs - (int32_t)cur->toa[rxGrantThis];
     int32_t off = dlStart + MLINK_TOCK_LEAD_US - MLINK_DL_LATENCY_US;
     return off > 1000 ? (uint32_t)off : 1000;
 }

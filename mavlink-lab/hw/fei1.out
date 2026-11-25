@@ -1,0 +1,8 @@
+tx build rc=0
+rx build rc=0
+# rate 11 at 1795611448
+{"label": "fei1-r11", "profile": "light", "loss": 0.0, "burst": "", "msgs_per_s": 42.3, "att_hz": 3.7, "gpi_hz": 1.9, "sys_status_hz": 0.93, "hb_max_gap_s": 1.16, "age_p50_ms": 113, "age_p95_ms": 241, "bad_data": 17577, "types": 33, "cmd_rtt_p50_ms": 222, "cmd_rtt_p95_ms": 285, "cmd_lost": 0, "param_s": 45.1, "param_got": 1370, "param_total": 1369, "mission_s": 21.5, "mission_ok": true, "mission_ack": 0, "mission_items": 100, "mission_seq_errs": 0, "mission_sent": 100}
+# rate 12 at 1795611562
+{"label": "fei1-r12", "profile": "light", "loss": 0.0, "burst": "", "msgs_per_s": 38.8, "att_hz": 3.5, "gpi_hz": 1.8, "sys_status_hz": 0.9, "hb_max_gap_s": 2.2, "age_p50_ms": 180, "age_p95_ms": 400, "bad_data": 22130, "types": 34, "cmd_rtt_p50_ms": 398, "cmd_rtt_p95_ms": 412, "cmd_lost": 0, "param_s": 89.1, "param_got": 1369, "param_total": 1369, "mission_s": 34.3, "mission_ok": true, "mission_ack": 0, "mission_items": 100, "mission_seq_errs": 0, "mission_sent": 100}
+# rate 13 at 1795611737
+{"label": "fei1-r13", "profile": "light", "loss": 0.0, "burst": "", "msgs_per_s": 22.7, "att_hz": 2.2, "gpi_hz": 1.4, "sys_status_hz": 0.67, "hb_max_gap_s": 3.16, "age_p50_ms": 334, "age_p95_ms": 932, "bad_data": 25997, "types": 32, "cmd_rtt_p50_ms": 690, "cmd_rtt_p95_ms": 855, "cmd_lost": 13, "param_s": 90.1, "param_got": 0, "param_total": null, "mission_s": 61.0, "mission_ok": false, "mission_ack": -1, "mission_items": 100, "mission_seq_errs": 0, "mission_sent": 2}
