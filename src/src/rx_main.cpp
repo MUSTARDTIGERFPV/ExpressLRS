@@ -541,6 +541,7 @@ bool ICACHE_RAM_ATTR HandleSendDataDl()
         if (config.GetForceTlmOff())
             r = SX12XX_Radio_NONE;
         Radio.TxLen = mlen;
+        Radio.TxCr = MlinkPktCr();
         Radio.TXnb(mpkt, false, mpkt, r);
         return true;
     }
@@ -744,6 +745,7 @@ static void ICACHE_RAM_ATTR MlinkSendDownlinkFromTick()
         if (mlen)
         {
             Radio.TxLen = mlen;
+            Radio.TxCr = MlinkPktCr();
             Radio.TXnb(mpkt, false, mpkt, r);
         }
     }
@@ -1291,7 +1293,7 @@ bool ICACHE_RAM_ATTR ProcessRFPacket(SX12xxDriverCommon::rx_status const status)
 #if defined(MLINK)
     // frame mode: the tock lands just before the next uplink (after our own downlink), from this uplink's start
     if (OtaIsMlink)
-        slack = MlinkPfdSlackUs(Radio.RXdataLength);
+        slack = MlinkPfdSlackUs(Radio.RXdataLength, isMlinkPkt && (Radio.RXdataBuffer[0] & 0x80));
 #endif
     PFDloop.extEvent(beginProcessing + slack);
 #if defined(BENCH_STATS) && defined(MLINK)
@@ -2314,6 +2316,7 @@ void loop()
                 SERIAL_PROTOCOL_TX.printf("#RXM fIn=%u fOut=%u fBad=%u strIn=%u strSent=%u sup=%u relIn=%u relOut=%u seg=%u retx=%u pTx=%u pRx=%u dMiss=%u relDropFull=%u txCum=%u rxCum=%u rxBm=%04x nextSeq=%u dup=%u\n", mlinkEp->st.framesIn, mlinkEp->st.framesOut, mlinkEp->st.framesBad, mlinkEp->st.strIn, mlinkEp->st.strSent, mlinkEp->st.strSuperseded, mlinkEp->st.relBytesIn, mlinkEp->st.relBytesOut, mlinkEp->st.segSent, mlinkEp->st.segRetx, mlinkEp->st.pktTx, mlinkEp->st.pktRx, mlinkEp->st.deltaMiss, mlinkEp->st.relDropFull, mlinkEp->st.dbgTxCum, mlinkEp->st.dbgRxCum, mlinkEp->st.dbgRxBm, mlinkEp->st.dbgNextSeq, mlinkEp->st.segDupRx);
             if (mlinkEp) SERIAL_PROTOCOL_TX.printf("#RXZ fullRx=%u deltaRx=%u miss=%u lastMiss=%08x ackBitsRx=%u resets=%u\n", (unsigned)mlinkEp->st.dbgFullRx, (unsigned)mlinkEp->st.dbgDeltaRx, (unsigned)mlinkEp->st.deltaMiss, (unsigned)mlinkEp->st.dbgMissInfo, (unsigned)mlinkEp->st.dbgAckBits, (unsigned)mlinkEp->st.deltaResets);
             { const MlinkSwStats w = MlinkSwitchStats(); SERIAL_PROTOCOL_TX.printf("#RXW sched=%u ign=%u appl=%u pend=%d pn=%u nonce=%u\n", (unsigned)w.sched, (unsigned)w.ignored, (unsigned)w.applied, (int)w.pendRate, (unsigned)w.pendNonce, (unsigned)(OtaNonce & 0xFF)); }
+            { const MlinkPcrStats p = MlinkPcrStatsGet(); SERIAL_PROTOCOL_TX.printf("#RXP txPlain=%u txLi=%u rxPlain=%u rxLi=%u toLi=%u loss=%u li=%d hold=%u rxB=%u\n", (unsigned)p.txPlain, (unsigned)p.txLi, (unsigned)p.rxPlain, (unsigned)p.rxLi, (unsigned)p.toLi, (unsigned)p.lossPm, (int)p.li, (unsigned)p.holdMs, (unsigned)p.rxBytes); }
 #endif
             SERIAL_PROTOCOL_TX.printf("#RXH irq=%u early=%u len/8: %u %u %u %u %u %u %u %u %u nonce=%u fhss=%u\n", (unsigned)benchRxIrq, (unsigned)benchRxEarly,
                 (unsigned)benchRxLenHist[0], (unsigned)benchRxLenHist[1], (unsigned)benchRxLenHist[2], (unsigned)benchRxLenHist[3],

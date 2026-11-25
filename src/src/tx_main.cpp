@@ -859,6 +859,7 @@ void ICACHE_RAM_ATTR SendRCdataToRF()
       benchTxLen = mlinkLen;
 #endif
       Radio.TxLen = mlinkLen;
+      Radio.TxCr = MlinkPktCr();
 #if defined(MLINK_BENCH_BURST)
 #if !defined(MLINK_BENCH_LINKRADIO) || MLINK_BENCH_LINKRADIO == 1
       transmittingRadio = SX12XX_Radio_1; // radio 2 is the co-located burst source
@@ -1813,6 +1814,7 @@ void loop()
         TxUSB->printf("#TXM fIn=%u fOut=%u fBad=%u strIn=%u strSent=%u sup=%u relIn=%u relOut=%u seg=%u retx=%u pTx=%u pRx=%u dMiss=%u relDropFull=%u txCum=%u rxCum=%u rxBm=%04x nextSeq=%u dup=%u\n", mlinkEp->st.framesIn, mlinkEp->st.framesOut, mlinkEp->st.framesBad, mlinkEp->st.strIn, mlinkEp->st.strSent, mlinkEp->st.strSuperseded, mlinkEp->st.relBytesIn, mlinkEp->st.relBytesOut, mlinkEp->st.segSent, mlinkEp->st.segRetx, mlinkEp->st.pktTx, mlinkEp->st.pktRx, mlinkEp->st.deltaMiss, mlinkEp->st.relDropFull, mlinkEp->st.dbgTxCum, mlinkEp->st.dbgRxCum, mlinkEp->st.dbgRxBm, mlinkEp->st.dbgNextSeq, mlinkEp->st.segDupRx);
             if (mlinkEp) TxUSB->printf("#TXZ fullRx=%u deltaRx=%u miss=%u lastMiss=%08x ackBitsRx=%u resets=%u\n", (unsigned)mlinkEp->st.dbgFullRx, (unsigned)mlinkEp->st.dbgDeltaRx, (unsigned)mlinkEp->st.deltaMiss, (unsigned)mlinkEp->st.dbgMissInfo, (unsigned)mlinkEp->st.dbgAckBits, (unsigned)mlinkEp->st.deltaResets);
             { const MlinkSwStats w = MlinkSwitchStats(); TxUSB->printf("#TXW sched=%u ign=%u appl=%u pend=%d pn=%u nonce=%u\n", (unsigned)w.sched, (unsigned)w.ignored, (unsigned)w.applied, (int)w.pendRate, (unsigned)w.pendNonce, (unsigned)(OtaNonce & 0xFF)); }
+            { const MlinkPcrStats p = MlinkPcrStatsGet(); TxUSB->printf("#TXP txPlain=%u txLi=%u rxPlain=%u rxLi=%u toLi=%u loss=%u li=%d hold=%u rxB=%u\n", (unsigned)p.txPlain, (unsigned)p.txLi, (unsigned)p.rxPlain, (unsigned)p.rxLi, (unsigned)p.toLi, (unsigned)p.lossPm, (int)p.li, (unsigned)p.holdMs, (unsigned)p.rxBytes); }
 #if defined(MLINK_BENCH_BURST)
             TxUSB->printf("#TXB bursts=%u us=%u\n", (unsigned)MlinkBenchBurstCount(), (unsigned)MlinkBenchBurstUs());
 #endif

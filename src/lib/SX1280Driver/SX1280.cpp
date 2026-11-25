@@ -316,6 +316,9 @@ void ICACHE_RAM_ATTR SX1280Driver::ConfigModParamsLoRa(uint8_t bw, uint8_t sf, u
     // SetModulationParam() only after defining the packet type SetPacketType() to be used
 
     WORD_ALIGNED_ATTR uint8_t rfparams[3] = {sf, bw, cr};
+    modSf = sf;
+    modBw = bw;
+    modCr = cr;
 
     hal.WriteCommand(SX1280_RADIO_SET_MODULATIONPARAMS, rfparams, sizeof(rfparams), SX12XX_Radio_All, 25);
 
@@ -489,6 +492,13 @@ void ICACHE_RAM_ATTR SX1280Driver::ClearIrqStatus(uint16_t irqMask, SX12XX_Radio
 void ICACHE_RAM_ATTR SX1280Driver::TXnbISR()
 {
     currOpmode = SX1280_MODE_FS; // radio goes to FS after TX
+    if (txCrSwapped)
+    {
+        // back to the configured CR for receiving
+        uint8_t mp[3] = {modSf, modBw, modCr};
+        hal.WriteCommand(SX1280_RADIO_SET_MODULATIONPARAMS, mp, sizeof(mp), SX12XX_Radio_All);
+        txCrSwapped = false;
+    }
     if (explicitHeader)
     {
         uint8_t pp[7] = {lastPreamble, SX1280_LORA_PACKET_VARIABLE_LENGTH, PayloadLength, SX1280_LORA_CRC_OFF,
@@ -554,6 +564,14 @@ void ICACHE_RAM_ATTR SX1280Driver::TXnb(uint8_t * data, bool sendGeminiBuffer, u
     {
         txLen = TxLen ? TxLen : PayloadLength;
         TxLen = 0;
+        if (TxCr && TxCr != modCr)
+        {
+            // per-packet CR: this packet only (the receiver, configured LI, reads the CR from the explicit header)
+            uint8_t mp[3] = {modSf, modBw, TxCr};
+            hal.WriteCommand(SX1280_RADIO_SET_MODULATIONPARAMS, mp, sizeof(mp), radioNumber);
+            txCrSwapped = true;
+        }
+        TxCr = 0;
         uint8_t pp[7] = {lastPreamble, SX1280_LORA_PACKET_VARIABLE_LENGTH, txLen, SX1280_LORA_CRC_OFF,
                          (uint8_t)(IQinverted ? SX1280_LORA_IQ_INVERTED : SX1280_LORA_IQ_NORMAL), 0, 0};
         hal.WriteCommand(SX1280_RADIO_SET_PACKETPARAMS, pp, sizeof(pp), radioNumber);
