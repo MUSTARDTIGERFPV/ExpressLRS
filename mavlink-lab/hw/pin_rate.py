@@ -4,7 +4,8 @@
 usage: pin_rate.py RATE_INDEX|-1 [tcp:127.0.0.1:5820]
 The TX endpoint consumes COMMAND_LONG(command 31010) addressed to component 68 and does not forward it.
 """
-import sys, time
+import os, sys, time
+os.environ['MAVLINK20'] = '1'  # the TX only intercepts MAVLink 2 frames (pymavlink defaults to v1)
 from pymavlink import mavutil
 
 rate = int(sys.argv[1])

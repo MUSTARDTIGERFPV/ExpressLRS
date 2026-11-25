@@ -38,7 +38,9 @@ class Pipe:
             self.text = self.text[last:][-400:]
 
 
-BENCH_RE = __import__("re").compile(rb"#[A-Z]{2,4} [ -~]{0,400}\n")
+# bench lines, and ESP32 crash / boot text (panics go out on UART0 = the MAVLink port, so a crash would otherwise
+# vanish into SITL / the GCS)
+BENCH_RE = __import__("re").compile(rb"#[A-Z]{2,4} [ -~]{0,400}\n|(?:Guru Meditation|Backtrace:|rst:0x|abort\(\)|PC  |EXCVADDR)[ -~]{0,300}\n")
 
 
 def serial_reader(p):

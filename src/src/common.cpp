@@ -42,10 +42,12 @@ expresslrs_mod_settings_s ExpressLRS_AirRateConfig[RATE_MAX] = {
 #if defined(MLINK)
     // MLINK frame mode: interval = one frame (uplink + downlink, split per frame by the announced grant);
     // PayloadLength = max explicit-header length. The TLM ratio field is ignored by the frame-mode paths.
-   ,{10, RadioBandMod::Combined::LORA_2G4, RATE_MLINK_2G4_M20,   SX1280_LORA_BW_0800, SX1280_LORA_SF5, SX1280_LORA_CR_4_8, 12, TLM_RATIO_1_2, 4,  20000, 128, 1}
-   ,{11, RadioBandMod::Combined::LORA_2G4, RATE_MLINK_2G4_M60,   SX1280_LORA_BW_0400, SX1280_LORA_SF6, SX1280_LORA_CR_4_6, 12, TLM_RATIO_1_2, 2,  60000, 128, 1}
-   ,{12, RadioBandMod::Combined::LORA_2G4, RATE_MLINK_2G4_M100,  SX1280_LORA_BW_0400, SX1280_LORA_SF7, SX1280_LORA_CR_4_6, 12, TLM_RATIO_1_2, 2, 100000, 128, 1}
-   ,{13, RadioBandMod::Combined::LORA_2G4, RATE_MLINK_2G4_M150,  SX1280_LORA_BW_0400, SX1280_LORA_SF8, SX1280_LORA_CR_4_6, 12, TLM_RATIO_1_2, 2, 150000, 128, 1}
+   // hop every frame: a disconnected RX waits on the sync channel, which the TX visits once per pass over all channels,
+   // so acquisition time = channels x hop interval x frame (M20: 1.6 s instead of 6.4 s)
+   ,{10, RadioBandMod::Combined::LORA_2G4, RATE_MLINK_2G4_M20,   SX1280_LORA_BW_0800, SX1280_LORA_SF5, SX1280_LORA_CR_4_8, 12, TLM_RATIO_1_2, 1,  20000, 128, 1}
+   ,{11, RadioBandMod::Combined::LORA_2G4, RATE_MLINK_2G4_M60,   SX1280_LORA_BW_0400, SX1280_LORA_SF6, SX1280_LORA_CR_4_6, 12, TLM_RATIO_1_2, 1,  60000, 128, 1}
+   ,{12, RadioBandMod::Combined::LORA_2G4, RATE_MLINK_2G4_M100,  SX1280_LORA_BW_0400, SX1280_LORA_SF7, SX1280_LORA_CR_4_6, 12, TLM_RATIO_1_2, 1, 100000, 128, 1}
+   ,{13, RadioBandMod::Combined::LORA_2G4, RATE_MLINK_2G4_M150,  SX1280_LORA_BW_0400, SX1280_LORA_SF8, SX1280_LORA_CR_4_6, 12, TLM_RATIO_1_2, 1, 150000, 128, 1}
 #endif
 };
 
@@ -178,7 +180,8 @@ expresslrs_rf_pref_params_s ExpressLRS_AirRateRFperf[RATE_MAX] = {
     {23, -112,  7456, 3500, 2500,  11,  5000, SNR_SCALE( 0), SNR_SCALE(8.5)}};
 #endif
 
-expresslrs_mod_settings_s *get_elrs_airRateConfig(uint8_t index)
+// IRAM: the MLINK seamless rate switch calls these from timer ISRs (flash cache is off during config commits)
+expresslrs_mod_settings_s * ICACHE_RAM_ATTR get_elrs_airRateConfig(uint8_t index)
 {
     if (RATE_MAX <= index)
     {
@@ -188,7 +191,7 @@ expresslrs_mod_settings_s *get_elrs_airRateConfig(uint8_t index)
     return &ExpressLRS_AirRateConfig[index];
 }
 
-expresslrs_rf_pref_params_s *get_elrs_RFperfParams(uint8_t index)
+expresslrs_rf_pref_params_s * ICACHE_RAM_ATTR get_elrs_RFperfParams(uint8_t index)
 {
     if (RATE_MAX <= index)
     {

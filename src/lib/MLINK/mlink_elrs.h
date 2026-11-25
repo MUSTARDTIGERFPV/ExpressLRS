@@ -21,6 +21,9 @@ int16_t MlinkSwitchDue(uint32_t nonce);
 int16_t MlinkPendingSwitch();
 // TX: a GCS-side 'pin rate' command (see MlinkEndpoint::localRateCmd): rate index, -1 = auto, -2 = none
 int16_t MlinkTakeLocalRateCmd();
+// TX bench: injected packet loss (COMMAND_LONG 31011 to component 68, param1 = %); true = drop this packet
+bool MlinkInjectLoss();
+uint8_t MlinkInjectedLossPct();
 // frame mode: TX pads a SYNC to this length (and plans the next frame with the default grant)
 uint8_t MlinkSyncPadLen();
 // RX: PFD slack for a received uplink of rxLen bytes (tock lands just before the next uplink)

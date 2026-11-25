@@ -683,11 +683,14 @@ void MlinkEndpoint::ingress(const uint8_t *d, uint32_t n, uint32_t now)
         if (f[0] == 0xFD && f[7] == 76 && f[8] == 0 && f[9] == 0 && f[1] >= 32 && f[10 + 31] == 68)
         {
             const uint16_t cmd = f[10 + 28] | (f[10 + 29] << 8);
-            if (cmd == 31010)
+            if (cmd == 31010 || cmd == 31011)
             {
                 float p1;
                 memcpy(&p1, f + 10, 4);
-                localRateCmd = (int16_t)p1;
+                if (cmd == 31010)
+                    localRateCmd = (int16_t)p1;
+                else
+                    localLossCmd = (int8_t)(p1 < 0 ? 0 : p1 > 100 ? 100 : p1);
                 return; // ours, not the FC's
             }
         }

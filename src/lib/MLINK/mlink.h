@@ -346,6 +346,8 @@ public:
     // local command for this radio (not forwarded): COMMAND_LONG to component 68 (MAV_COMP_ID_TELEMETRY_RADIO) with
     // command 31010 (MAV_CMD_USER_1): param1 = MLINK rate index to pin, or -1 = automatic. -2 = none pending.
     volatile int16_t localRateCmd = -2;
+    // bench: command 31011 param1 = injected loss % (both directions, applied by the TX glue); -1 = none pending
+    volatile int8_t localLossCmd = -1;
     uint8_t ctrlIn[6], ctrlInLen = 0;
     volatile bool ctrlInNew = false;
     uint8_t lastTxbuf = 100;
