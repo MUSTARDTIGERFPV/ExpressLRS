@@ -460,6 +460,14 @@ void MlinkStreams::put(uint32_t key, const uint8_t *rec, uint16_t len, uint32_t 
     }
     if (!slot->used || !slot->pending)
         slot->since = now; // a superseded copy keeps its place in the queue (else fast streams starve)
+    {
+        // importance: what a GCS HUD / map needs first when the link cannot carry everything
+        uint32_t id = rec[0] == 0xFF ? (rec[1] | (rec[2] << 8) | ((uint32_t)rec[3] << 16)) : MLINK_MSGS[rec[0]].msgid;
+        slot->prio = (id == 30 || id == 33) ? 4                                  // ATTITUDE, GLOBAL_POSITION_INT
+                     : (id == 0) ? 3                                             // HEARTBEAT
+                     : (id == 1 || id == 74 || id == 24 || id == 147) ? 2        // SYS_STATUS, VFR_HUD, GPS_RAW_INT, BATTERY_STATUS
+                     : 1;
+    }
     slot->used = true;
     slot->pending = true;
     slot->key = key;
@@ -527,15 +535,23 @@ uint16_t MlinkStreams::fill(uint8_t *out, uint16_t max, uint32_t now, MlinkStats
     uint16_t w = 0;
     for (;;)
     {
-        // oldest pending entry whose chunk still fits
+        // the pending entry that has waited longest (weighted by importance) and still fits
         int best = -1;
+        uint32_t bestScore = 0;
         for (int i = 0; i < MLINK_STREAM_SLOTS; i++)
         {
             Ent &x = e[i];
-            if (!x.used || !x.pending || (best >= 0 && x.since >= e[best].since))
+            if (!x.used || !x.pending)
+                continue;
+            const uint32_t waited = now - x.since + 1;
+            const uint32_t score = prioEnabled ? waited * x.prio : waited;
+            if (best >= 0 && score <= bestScore)
                 continue;
             if (w + encode(x, i, nullptr, 0, st, false) <= max)
+            {
                 best = i;
+                bestScore = score;
+            }
         }
         if (best < 0)
             return w;
@@ -664,6 +680,17 @@ void MlinkEndpoint::ingress(const uint8_t *d, uint32_t n, uint32_t now)
         uint8_t rel;
         uint32_t key;
         st.framesIn++;
+        if (f[0] == 0xFD && f[7] == 76 && f[8] == 0 && f[9] == 0 && f[1] >= 32 && f[10 + 31] == 68)
+        {
+            const uint16_t cmd = f[10 + 28] | (f[10 + 29] << 8);
+            if (cmd == 31010)
+            {
+                float p1;
+                memcpy(&p1, f + 10, 4);
+                localRateCmd = (int16_t)p1;
+                return; // ours, not the FC's
+            }
+        }
         uint16_t rl = mlinkEncodeRecord(f, len, rec, rel, key, st);
         if (!rl)
             return;

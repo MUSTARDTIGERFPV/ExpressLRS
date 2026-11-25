@@ -14,10 +14,13 @@ SEEDS = (1, 2, 3)
 def adapt_cost(d):
     if d is None:
         return 1e3
-    att95 = d["att_age_p95"] if d["att_age_p95"] >= 0 else 5000
+    # time-averaged freshness (p95 only sees the worst moments of a sweep, where every policy is on the slowest rate)
+    att = d.get("att_age_mean", -1)
+    att = att if att >= 0 else 5000
     sent = max(1, d["cmd_sent"])
-    return (min(att95, 20000) / 100 + 40 * d["cmd_lost"] / sent + 20 * min(d["max_down_gap"], 10)
-            + 5 * d["resyncs"] + 0.2 * d["switches"])
+    pps = d.get("param_cum", 0) / max(1.0, d["simS"])   # bulk throughput (params/s) over the whole sweep
+    return (att / 50 + 40 * d["cmd_lost"] / sent + 20 * min(d["max_down_gap"], 10)
+            + 5 * d["resyncs"] + 0.2 * d["switches"] - 6 * pps)
 
 
 def evaluate(modes, p, cap="light"):

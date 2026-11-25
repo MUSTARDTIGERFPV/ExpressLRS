@@ -19,6 +19,8 @@ uint32_t MlinkFrameUs();
 bool MlinkTxScheduleSwitch(uint8_t rateIdx, uint32_t nonceNow, uint8_t inFrames);
 int16_t MlinkSwitchDue(uint32_t nonce);
 int16_t MlinkPendingSwitch();
+// TX: a GCS-side 'pin rate' command (see MlinkEndpoint::localRateCmd): rate index, -1 = auto, -2 = none
+int16_t MlinkTakeLocalRateCmd();
 // frame mode: TX pads a SYNC to this length (and plans the next frame with the default grant)
 uint8_t MlinkSyncPadLen();
 // RX: PFD slack for a received uplink of rxLen bytes (tock lands just before the next uplink)

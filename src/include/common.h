@@ -112,9 +112,10 @@ typedef enum : uint8_t
     RATE_FSK_2G4_250HZ_DVDA,
     RATE_FSK_2G4_500HZ_DVDA,
     RATE_FSK_2G4_1000HZ,
-    RATE_MLINK_2G4_SF6,     // MAVLink link: explicit header, variable length, LI 4/5
-    RATE_MLINK_2G4_SF7,
-    RATE_MLINK_2G4_SF7_LI8,
+    RATE_MLINK_2G4_M20,     // MLINK frame-mode ladder (fast -> robust), chosen in mlsim (mavlink-lab/climb)
+    RATE_MLINK_2G4_M60,
+    RATE_MLINK_2G4_M100,
+    RATE_MLINK_2G4_M150,
 
     RATE_LORA_DUAL_100HZ_8CH = 100,
     RATE_LORA_DUAL_150HZ,
@@ -288,7 +289,7 @@ extern SX127xDriver Radio;
 
 #elif defined(RADIO_SX128X)
 #if defined(MLINK)
-#define RATE_MAX 13     // 2xFLRC + 2xDVDA + 4xLoRa + 2xFullRes + 3xMLINK
+#define RATE_MAX 14     // 2xFLRC + 2xDVDA + 4xLoRa + 2xFullRes + 4xMLINK
 #else
 #define RATE_MAX 10     // 2xFLRC + 2xDVDA + 4xLoRa + 2xFullRes
 #endif

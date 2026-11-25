@@ -26,7 +26,7 @@
     "D50Hz(-112dBm);25Hz(-123dBm);50Hz(-120dBm);100Hz(-117dBm);100Hz Full(-112dBm);200Hz(-112dBm)"
 #elif defined(RADIO_SX128X)
 #if defined(MLINK)
-#define STR_LUA_MLINK "M33 LI8(-113dBm);M50(-112dBm);M83(-108dBm);"
+#define STR_LUA_MLINK "M150(-117dBm);M100(-114dBm);M60(-112dBm);M20(-107dBm);"
 #else
 #define STR_LUA_MLINK ""
 #endif
