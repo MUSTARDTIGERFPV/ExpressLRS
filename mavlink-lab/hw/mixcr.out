@@ -1,0 +1,26 @@
+tx build rc=0
+rx build rc=0
+== a TX 0x02 RX 0x07
+      1 cs=0 rate=13 lq=50 mlinkOk=2985 crcFail=13 hwFail=0
+      1 cs=0 rate=13 lq=50 mlinkOk=2988 crcFail=13 hwFail=0
+      1 cs=0 rate=13 lq=50 mlinkOk=2991 crcFail=13 hwFail=0
+      1 cs=0 rate=13 lq=50 mlinkOk=2995 crcFail=13 hwFail=0
+      1 cs=0 rate=13 lq=50 mlinkOk=2998 crcFail=13 hwFail=0
+      1 cs=0 rate=13 lq=50 mlinkOk=3001 crcFail=13 hwFail=0
+      2 cs=0 rate=13 lq=50 rxBm=0000
+      1 cs=0 rate=13 lq=49 rxBm=0000
+      2 cs=0 rate=13 lq=51 rxBm=0000
+     56 cs=0 rate=13 lq=50 rxBm=0000
+tx build rc=0
+rx build rc=0
+== b TX 0x07 RX 0x02
+      1 cs=1 rate=10 lq=2 mlinkOk=314 crcFail=165 hwFail=0
+      1 cs=1 rate=10 lq=2 mlinkOk=315 crcFail=166 hwFail=0
+      3 cs=1 rate=11 lq=0 mlinkOk=315 crcFail=167 hwFail=0
+      5 cs=3 rate=11 lq=0 mlinkOk=315 crcFail=167 hwFail=0
+      9 cs=3 rate=12 lq=0 mlinkOk=315 crcFail=167 hwFail=0
+     13 cs=3 rate=13 lq=0 mlinkOk=315 crcFail=167 hwFail=0
+      1 cs=3 rate=13 lq=34 rxBm=0000
+      1 cs=3 rate=10 lq=25 rxBm=0000
+      1 cs=3 rate=10 lq=5 rxBm=0000
+     68 cs=3 rate=10 lq=0 rxBm=0000
