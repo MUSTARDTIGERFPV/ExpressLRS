@@ -1004,6 +1004,12 @@ void GotConnection(unsigned long now)
     }
 
     LockRFmode = firmwareOptions.lock_on_first_connection;
+#if defined(MLINK)
+    // MLINK changes rate while connected (seamless switch, auto-rate): a rate locked at the first connection would
+    // leave the RX deaf forever after one missed switch, so it always keeps scanning when the link is lost
+    if (OtaIsMlink)
+        LockRFmode = false;
+#endif
 
     setConnectionState(connected); //we got a packet, therefore no lost connection
     RXtimerState = tim_tentative;
@@ -1838,7 +1844,14 @@ static void cycleRfMode(unsigned long now)
         return;
 
     // Actually cycle the RF mode if not LOCK_ON_FIRST_CONNECTION
-    if (LockRFmode == false && (now - RFmodeLastCycled) > (cycleInterval * RFmodeCycleMultiplier))
+    uint32_t cycleMult = RFmodeCycleMultiplier;
+#if defined(MLINK)
+    // MLINK: the TX goes back to its start rate 1.5 s after a loss, so lingering 10 cycles on the rate we lost (132 s
+    // at M150) only delays the rendezvous
+    if (OtaIsMlink && cycleMult > 2)
+        cycleMult = 2;
+#endif
+    if (LockRFmode == false && (now - RFmodeLastCycled) > (cycleInterval * cycleMult))
     {
         RFmodeLastCycled = now;
         LastSyncPacket = now;           // reset this variable
@@ -2300,6 +2313,7 @@ void loop()
             if (mlinkEp)
                 SERIAL_PROTOCOL_TX.printf("#RXM fIn=%u fOut=%u fBad=%u strIn=%u strSent=%u sup=%u relIn=%u relOut=%u seg=%u retx=%u pTx=%u pRx=%u dMiss=%u relDropFull=%u txCum=%u rxCum=%u rxBm=%04x nextSeq=%u dup=%u\n", mlinkEp->st.framesIn, mlinkEp->st.framesOut, mlinkEp->st.framesBad, mlinkEp->st.strIn, mlinkEp->st.strSent, mlinkEp->st.strSuperseded, mlinkEp->st.relBytesIn, mlinkEp->st.relBytesOut, mlinkEp->st.segSent, mlinkEp->st.segRetx, mlinkEp->st.pktTx, mlinkEp->st.pktRx, mlinkEp->st.deltaMiss, mlinkEp->st.relDropFull, mlinkEp->st.dbgTxCum, mlinkEp->st.dbgRxCum, mlinkEp->st.dbgRxBm, mlinkEp->st.dbgNextSeq, mlinkEp->st.segDupRx);
             if (mlinkEp) SERIAL_PROTOCOL_TX.printf("#RXZ fullRx=%u deltaRx=%u miss=%u lastMiss=%08x ackBitsRx=%u resets=%u\n", (unsigned)mlinkEp->st.dbgFullRx, (unsigned)mlinkEp->st.dbgDeltaRx, (unsigned)mlinkEp->st.deltaMiss, (unsigned)mlinkEp->st.dbgMissInfo, (unsigned)mlinkEp->st.dbgAckBits, (unsigned)mlinkEp->st.deltaResets);
+            { const MlinkSwStats w = MlinkSwitchStats(); SERIAL_PROTOCOL_TX.printf("#RXW sched=%u ign=%u appl=%u pend=%d pn=%u nonce=%u\n", (unsigned)w.sched, (unsigned)w.ignored, (unsigned)w.applied, (int)w.pendRate, (unsigned)w.pendNonce, (unsigned)(OtaNonce & 0xFF)); }
 #endif
             SERIAL_PROTOCOL_TX.printf("#RXH irq=%u early=%u len/8: %u %u %u %u %u %u %u %u %u nonce=%u fhss=%u\n", (unsigned)benchRxIrq, (unsigned)benchRxEarly,
                 (unsigned)benchRxLenHist[0], (unsigned)benchRxLenHist[1], (unsigned)benchRxLenHist[2], (unsigned)benchRxLenHist[3],

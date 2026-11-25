@@ -57,6 +57,7 @@ static bool epIsGround = false;
 // rate switch: TX schedules, RX follows (both at the same nonce)
 static volatile int16_t swRate = -1;  // pending target rate index
 static volatile uint8_t swNonce = 0;  // switch takes effect for the frame with (nonce & 0xFF) == swNonce
+static volatile uint32_t swSched = 0, swIgnored = 0, swApplied = 0;
 
 void MlinkInit(bool isGround)
 {
@@ -211,6 +212,7 @@ bool MlinkTxScheduleSwitch(uint8_t rateIdx, uint32_t nonceNow, uint8_t inFrames)
     mlinkEp->ctrlOutLen = 3;
     swNonce = n;
     swRate = rateIdx;
+    swSched++;
     MLINK_UNLOCK();
     return true;
 }
@@ -222,12 +224,14 @@ int16_t ICACHE_RAM_ATTR MlinkSwitchDue(uint32_t nonce)
         return -1;
     int16_t r = swRate;
     swRate = -1;
+    swApplied++;
     if (mlinkEp)
         mlinkEp->ctrlOutLen = 0;
     return r;
 }
 
 int16_t MlinkPendingSwitch() { return swRate; }
+MlinkSwStats MlinkSwitchStats() { return MlinkSwStats{swSched, swIgnored, swApplied, swRate, swNonce}; }
 
 // bench loss injection (TX): uplinks are not transmitted / downlinks discarded with this probability
 static volatile uint8_t injLossPct = 0;
@@ -434,10 +438,16 @@ void ICACHE_RAM_ATTR MlinkOnPacket(const uint8_t *pkt, uint8_t len)
         if (mlinkEp->ctrlInNew)
         {
             mlinkEp->ctrlInNew = false;
-            if (mlinkEp->ctrlInLen >= 3 && mlinkEp->ctrlIn[0] == 'R' && findTab(mlinkEp->ctrlIn[1]) && swRate < 0)
+            if (mlinkEp->ctrlInLen >= 3 && mlinkEp->ctrlIn[0] == 'R' && findTab(mlinkEp->ctrlIn[1]))
             {
-                swNonce = mlinkEp->ctrlIn[2];
-                swRate = mlinkEp->ctrlIn[1];
+                if (swRate < 0)
+                {
+                    swNonce = mlinkEp->ctrlIn[2];
+                    swRate = mlinkEp->ctrlIn[1];
+                    swSched++;
+                }
+                else if (swRate != mlinkEp->ctrlIn[1] || swNonce != mlinkEp->ctrlIn[2])
+                    swIgnored++;
             }
         }
     }

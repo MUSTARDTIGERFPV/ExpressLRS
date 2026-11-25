@@ -1,0 +1,68 @@
+tx build rc=0
+rx build rc=0
+{"label":"swA","cold_acq_s":313}
+{"label": "swA", "i": 0, "from": 13, "to": 10, "kind": "recovered", "t": 18.9, "lq_min": 0}
+{"label": "swA", "i": 1, "from": 10, "to": 13, "kind": "seamless", "t": 0.7, "lq_min": 100}
+{"label": "swA", "i": 2, "from": 13, "to": 10, "kind": "seamless", "t": 1.2, "lq_min": 99}
+{"label": "swA", "i": 3, "from": 10, "to": 12, "kind": "seamless", "t": 1.2, "lq_min": 100}
+{"label": "swA", "i": 4, "from": 12, "to": 10, "kind": "seamless", "t": 1.7, "lq_min": 100}
+{"label": "swA", "i": 5, "from": 10, "to": 12, "kind": "seamless", "t": 1.2, "lq_min": 100}
+{"label": "swA", "i": 6, "from": 12, "to": 11, "kind": "seamless", "t": 1.2, "lq_min": 99}
+{"label": "swA", "i": 7, "from": 11, "to": 12, "kind": "seamless", "t": 0.7, "lq_min": 99}
+{"label": "swA", "i": 8, "from": 12, "to": 13, "kind": "seamless", "t": 1.2, "lq_min": 100}
+{"label": "swA", "i": 9, "from": 13, "to": 11, "kind": "seamless", "t": 2.2, "lq_min": 100}
+{"label": "swA", "i": 10, "from": 11, "to": 10, "kind": "seamless", "t": 0.7, "lq_min": 99}
+{"label": "swA", "i": 11, "from": 10, "to": 11, "kind": "seamless", "t": 1.2, "lq_min": 100}
+{"label": "swA", "i": 12, "from": 11, "to": 12, "kind": "seamless", "t": 1.2, "lq_min": 100}
+{"label": "swA", "i": 13, "from": 12, "to": 10, "kind": "seamless", "t": 1.7, "lq_min": 100}
+{"label": "swA", "i": 14, "from": 10, "to": 12, "kind": "seamless", "t": 1.2, "lq_min": 100}
+{"label": "swA", "i": 15, "from": 12, "to": 11, "kind": "seamless", "t": 1.2, "lq_min": 100}
+{"label": "swA", "i": 16, "from": 11, "to": 13, "kind": "seamless", "t": 0.7, "lq_min": 100}
+{"label": "swA", "i": 17, "from": 13, "to": 10, "kind": "seamless", "t": 1.2, "lq_min": 100}
+{"label": "swA", "i": 18, "from": 10, "to": 13, "kind": "seamless", "t": 1.2, "lq_min": 100}
+{"label": "swA", "i": 19, "from": 13, "to": 11, "kind": "seamless", "t": 1.7, "lq_min": 100}
+{"label": "swA", "i": 20, "from": 11, "to": 12, "kind": "seamless", "t": 1.2, "lq_min": 100}
+{"label": "swA", "i": 21, "from": 12, "to": 13, "kind": "seamless", "t": 1.2, "lq_min": 100}
+{"label": "swA", "i": 22, "from": 13, "to": 10, "kind": "seamless", "t": 1.7, "lq_min": 100}
+{"label": "swA", "i": 23, "from": 10, "to": 13, "kind": "seamless", "t": 1.2, "lq_min": 100}
+{"label": "swA", "i": 24, "from": 13, "to": 10, "kind": "seamless", "t": 1.7, "lq_min": 100}
+{"label": "swA", "i": 25, "from": 10, "to": 12, "kind": "seamless", "t": 1.2, "lq_min": 100}
+{"label": "swA", "i": 26, "from": 12, "to": 10, "kind": "seamless", "t": 1.2, "lq_min": 100}
+{"label": "swA", "i": 27, "from": 10, "to": 11, "kind": "seamless", "t": 1.2, "lq_min": 99}
+{"label": "swA", "i": 28, "from": 11, "to": 10, "kind": "seamless", "t": 0.7, "lq_min": 98}
+{"label": "swA", "i": 29, "from": 10, "to": 13, "kind": "seamless", "t": 1.2, "lq_min": 100}
+{"label": "swA", "summary": {"seamless": 29, "recovered": 1, "failed": 0}}
+tx build rc=0
+rx build rc=0
+{"label":"swB","cold_acq_s":313}
+{"label": "swB", "i": 0, "from": 13, "to": 10, "kind": "recovered", "t": 21.9, "lq_min": 0}
+{"label": "swB", "i": 1, "from": 10, "to": 13, "kind": "seamless", "t": 0.7, "lq_min": 100}
+{"label": "swB", "i": 2, "from": 13, "to": 10, "kind": "seamless", "t": 1.2, "lq_min": 89}
+{"label": "swB", "i": 3, "from": 10, "to": 12, "kind": "recovered", "t": 40.1, "lq_min": 0}
+{"label": "swB", "i": 4, "from": 12, "to": 10, "kind": "seamless", "t": 0.7, "lq_min": 92}
+{"label": "swB", "i": 5, "from": 10, "to": 12, "kind": "seamless", "t": 1.2, "lq_min": 100}
+{"label": "swB", "i": 6, "from": 12, "to": 11, "kind": "seamless", "t": 1.2, "lq_min": 100}
+{"label": "swB", "i": 7, "from": 11, "to": 12, "kind": "seamless", "t": 0.7, "lq_min": 100}
+{"label": "swB", "i": 8, "from": 12, "to": 13, "kind": "seamless", "t": 1.2, "lq_min": 100}
+{"label": "swB", "i": 9, "from": 13, "to": 11, "kind": "seamless", "t": 1.2, "lq_min": 100}
+{"label": "swB", "i": 10, "from": 11, "to": 10, "kind": "seamless", "t": 1.2, "lq_min": 100}
+{"label": "swB", "i": 11, "from": 10, "to": 11, "kind": "seamless", "t": 0.7, "lq_min": 97}
+{"label": "swB", "i": 12, "from": 11, "to": 12, "kind": "seamless", "t": 1.2, "lq_min": 96}
+{"label": "swB", "i": 13, "from": 12, "to": 10, "kind": "seamless", "t": 1.2, "lq_min": 99}
+{"label": "swB", "i": 14, "from": 10, "to": 12, "kind": "seamless", "t": 0.7, "lq_min": 100}
+{"label": "swB", "i": 15, "from": 12, "to": 11, "kind": "seamless", "t": 1.2, "lq_min": 100}
+{"label": "swB", "i": 16, "from": 11, "to": 13, "kind": "seamless", "t": 1.2, "lq_min": 100}
+{"label": "swB", "i": 17, "from": 13, "to": 10, "kind": "seamless", "t": 1.7, "lq_min": 66}
+{"label": "swB", "i": 18, "from": 10, "to": 13, "kind": "recovered", "t": 30.9, "lq_min": 0}
+{"label": "swB", "i": 19, "from": 13, "to": 11, "kind": "seamless", "t": 2.2, "lq_min": 75}
+{"label": "swB", "i": 20, "from": 11, "to": 12, "kind": "seamless", "t": 1.2, "lq_min": 100}
+{"label": "swB", "i": 21, "from": 12, "to": 13, "kind": "seamless", "t": 0.7, "lq_min": 100}
+{"label": "swB", "i": 22, "from": 13, "to": 10, "kind": "seamless", "t": 1.2, "lq_min": 93}
+{"label": "swB", "i": 23, "from": 10, "to": 13, "kind": "seamless", "t": 1.2, "lq_min": 87}
+{"label": "swB", "i": 24, "from": 13, "to": 10, "kind": "seamless", "t": 1.7, "lq_min": 59}
+{"label": "swB", "i": 25, "from": 10, "to": 12, "kind": "recovered", "t": 31.4, "lq_min": 0}
+{"label": "swB", "i": 26, "from": 12, "to": 10, "kind": "seamless", "t": 1.7, "lq_min": 88}
+{"label": "swB", "i": 27, "from": 10, "to": 11, "kind": "seamless", "t": 1.2, "lq_min": 99}
+{"label": "swB", "i": 28, "from": 11, "to": 10, "kind": "seamless", "t": 1.2, "lq_min": 99}
+{"label": "swB", "i": 29, "from": 10, "to": 13, "kind": "seamless", "t": 0.7, "lq_min": 100}
+{"label": "swB", "summary": {"seamless": 26, "recovered": 4, "failed": 0}}

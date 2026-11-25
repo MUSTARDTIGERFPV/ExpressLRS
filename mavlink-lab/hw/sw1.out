@@ -1,0 +1,45 @@
+tx build rc=0
+-rw-r--r-- 1 User 197121 1644128 Nov 25 02:44 ../.pio-tx/Unified_ESP32_2400_TX_via_UART/firmware.bin
+rx build rc=0
+-rw-r--r-- 1 User 197121 1227648 Nov 25 02:45 ../.pio-rx/Unified_ESP32_2400_RX_via_UART/firmware.bin
+Wrote 1644128 bytes (1014563 compressed) at 0x00010000 in 19.1 seconds (effective 689.4 kbit/s)...
+Hash of data verified.
+Wrote 1227648 bytes (802691 compressed) at 0x00010000 in 14.9 seconds (effective 660.1 kbit/s)...
+Hash of data verified.
+{"label":"sw1","cold_acq_s":313}
+{"label": "sw1", "i": 0, "from": 12, "to": 10, "kind": "recovered", "t": 26.6, "lq_min": 0}
+{"label": "sw1", "i": 1, "from": 10, "to": 13, "kind": "seamless", "t": 1.2, "lq_min": 100}
+{"label": "sw1", "i": 2, "from": 13, "to": 10, "kind": "seamless", "t": 1.7, "lq_min": 58}
+{"label": "sw1", "i": 3, "from": 10, "to": 12, "kind": "failed", "t": null, "lq_min": 0}
+{"label": "sw1", "i": 4, "from": 10, "to": 11, "kind": "failed", "t": null, "lq_min": 0}
+{"label": "sw1", "i": 5, "from": 10, "to": 12, "kind": "failed", "t": null, "lq_min": 0}
+{"label": "sw1", "i": 6, "from": 10, "to": 12, "kind": "failed", "t": null, "lq_min": 0}
+{"label": "sw1", "i": 7, "from": 10, "to": 12, "kind": "failed", "t": null, "lq_min": 0}
+{"label": "sw1", "i": 8, "from": 10, "to": 13, "kind": "failed", "t": null, "lq_min": 0}
+{"label": "sw1", "i": 9, "from": 10, "to": 12, "kind": "failed", "t": null, "lq_min": 0}
+{"label": "sw1", "i": 10, "from": 10, "to": 11, "kind": "failed", "t": null, "lq_min": 0}
+{"label": "sw1", "i": 11, "from": 10, "to": 11, "kind": "failed", "t": null, "lq_min": 0}
+{"label": "sw1", "i": 12, "from": 10, "to": 12, "kind": "failed", "t": null, "lq_min": 0}
+{"label": "sw1", "i": 13, "from": 10, "to": 11, "kind": "failed", "t": null, "lq_min": 0}
+{"label": "sw1", "i": 14, "from": 10, "to": 12, "kind": "failed", "t": null, "lq_min": 0}
+{"label": "sw1", "i": 15, "from": 10, "to": 12, "kind": "failed", "t": null, "lq_min": 0}
+{"label": "sw1", "i": 16, "from": 10, "to": 13, "kind": "failed", "t": null, "lq_min": 0}
+{"label": "sw1", "i": 17, "from": 10, "to": 11, "kind": "failed", "t": null, "lq_min": 0}
+{"label": "sw1", "i": 18, "from": 10, "to": 13, "kind": "failed", "t": null, "lq_min": 0}
+{"label": "sw1", "i": 19, "from": 10, "to": 12, "kind": "failed", "t": null, "lq_min": 0}
+{"label": "sw1", "i": 20, "from": 10, "to": 12, "kind": "failed", "t": null, "lq_min": 0}
+{"label": "sw1", "i": 21, "from": 10, "to": 13, "kind": "failed", "t": null, "lq_min": 0}
+{"label": "sw1", "i": 22, "from": 10, "to": 11, "kind": "failed", "t": null, "lq_min": 0}
+{"label": "sw1", "i": 23, "from": 10, "to": 13, "kind": "failed", "t": null, "lq_min": 0}
+{"label": "sw1", "i": 24, "from": 10, "to": 11, "kind": "failed", "t": null, "lq_min": 0}
+{"label": "sw1", "i": 25, "from": 10, "to": 12, "kind": "failed", "t": null, "lq_min": 0}
+{"label": "sw1", "i": 26, "from": 10, "to": 11, "kind": "failed", "t": null, "lq_min": 0}
+{"label": "sw1", "i": 27, "from": 10, "to": 11, "kind": "failed", "t": null, "lq_min": 0}
+{"label": "sw1", "i": 28, "from": 10, "to": 11, "kind": "failed", "t": null, "lq_min": 0}
+{"label": "sw1", "i": 29, "from": 10, "to": 13, "kind": "failed", "t": null, "lq_min": 0}
+{"label": "sw1", "i": 30, "from": 10, "to": 13, "kind": "failed", "t": null, "lq_min": 0}
+{"label": "sw1", "i": 31, "from": 10, "to": 11, "kind": "failed", "t": null, "lq_min": 0}
+{"label": "sw1", "i": 32, "from": 10, "to": 12, "kind": "failed", "t": null, "lq_min": 0}
+{"label": "sw1", "i": 33, "from": 10, "to": 13, "kind": "failed", "t": null, "lq_min": 0}
+{"label": "sw1", "i": 34, "from": 10, "to": 11, "kind": "failed", "t": null, "lq_min": 0}
+{"label": "sw1", "i": 35, "from": 10, "to": 12, "kind": "failed", "t": null, "lq_min": 0}
