@@ -224,6 +224,23 @@ int16_t ICACHE_RAM_ATTR MlinkSwitchDue(uint32_t nonce)
 
 int16_t MlinkPendingSwitch() { return swRate; }
 
+// bench loss injection (TX): uplinks are not transmitted / downlinks discarded with this probability
+static volatile uint8_t injLossPct = 0;
+static uint32_t injRng = 0x12345678;
+bool ICACHE_RAM_ATTR MlinkInjectLoss()
+{
+    if (mlinkEp && mlinkEp->localLossCmd >= 0)
+    {
+        injLossPct = (uint8_t)mlinkEp->localLossCmd;
+        mlinkEp->localLossCmd = -1;
+    }
+    if (!injLossPct)
+        return false;
+    injRng ^= injRng << 13; injRng ^= injRng >> 17; injRng ^= injRng << 5; // xorshift32, no float in ISRs
+    return (injRng % 100) < injLossPct;
+}
+uint8_t MlinkInjectedLossPct() { return injLossPct; }
+
 int16_t MlinkTakeLocalRateCmd()
 {
     if (!mlinkEp)

@@ -251,6 +251,8 @@ static bool ICACHE_RAM_ATTR ProcessDownlinkPacket(SX12xxDriverCommon::rx_status 
     const uint8_t len = Radio.RXdataLength;
     if (len == OTA8_PACKET_SIZE || !MlinkCrcOk(pkt, len))
       return false;
+    if (MlinkInjectLoss())
+      return false; // bench loss injection: this downlink "was lost"
     LastTLMpacketRecv_Ms = millis();
     LqTQly.add();
     // marks which radio(s) got this packet: without it GetLastPacketStats() reads no radio and RSSI stays 0
@@ -844,6 +846,14 @@ void ICACHE_RAM_ATTR SendRCdataToRF()
 #if defined(MLINK)
     if (mlinkLen)
     {
+      if (MlinkInjectLoss())
+      {
+        // bench loss injection: the uplink "is lost" (the RX still sends its downlink in its slot): just listen
+        busyTransmitting = false;
+        Radio.RXnb();
+        TelemetryRcvPhase = ttrpExpectingTelem;
+        return;
+      }
 #if defined(BENCH_STATS)
       benchTxStartUs = micros();
       benchTxLen = mlinkLen;
