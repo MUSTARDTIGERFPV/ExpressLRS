@@ -388,6 +388,7 @@ public:
     uint8_t peerExtHdr;       // ... and of the packets we receive
     uint16_t headerLen() const { return (uint16_t)(extHdr + 4); }
     bool isGround() const { return ground; }
+    bool gotSinceTx() const { return rxSinceTx; } // the next packet will say "got your last"
     MlinkPolicy pol;
     MlinkStats st{};
     void setDelta(bool on) { streams.deltaEnabled = on; }

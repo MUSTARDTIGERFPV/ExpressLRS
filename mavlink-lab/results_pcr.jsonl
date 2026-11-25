@@ -19,3 +19,178 @@
 {"label": "pcr2-b3", "rate": 12, "burst_sym": 3.0, "burst_us": 945, "pct": 25, "lq_mean": 93.3, "uplinks": 200, "rx_ok": 185, "rx_crcfail": 13, "decode": 0.925, "plain_frac": 0.278, "to_li": 3, "up_kbps": 7.81, "secs": 20.0}
 {"label": "pcr2-b3", "rate": 12, "burst_sym": 3.0, "burst_us": 945, "pct": 50, "lq_mean": 96.5, "uplinks": 200, "rx_ok": 193, "rx_crcfail": 4, "decode": 0.965, "plain_frac": 0.04, "to_li": 1, "up_kbps": 7.69, "secs": 20.0}
 {"label": "pcr2-b3", "rate": 12, "burst_sym": 3.0, "burst_us": 945, "pct": 100, "lq_mean": 97.0, "uplinks": 200, "rx_ok": 191, "rx_crcfail": 2, "decode": 0.955, "plain_frac": 0.01, "to_li": 1, "up_kbps": 7.56, "secs": 20.0}
+# reached rate 12 after 1 switch attempt(s)
+# pcr0-dl-b3: rate 12 (SF7, 406 kHz), symbol 315 us, 3.0 symbol bursts
+{"label": "pcr0-dl-b3", "dir": "dl", "rate": 12, "burst_sym": 3.0, "burst_us": 945, "pct": 0, "lq_mean": 100.0, "uplinks": 200, "rx_ok": 200, "rx_crcfail": 0, "decode": 1.0, "plain_frac": 0.0, "to_li": 0, "kbps": 7.04, "secs": 20.0}
+{"label": "pcr0-dl-b3", "dir": "dl", "rate": 12, "burst_sym": 3.0, "burst_us": 945, "pct": 10, "lq_mean": 100.0, "uplinks": 200, "rx_ok": 200, "rx_crcfail": 0, "decode": 1.0, "plain_frac": 0.0, "to_li": 0, "kbps": 7.07, "secs": 20.0}
+{"label": "pcr0-dl-b3", "dir": "dl", "rate": 12, "burst_sym": 3.0, "burst_us": 945, "pct": 25, "lq_mean": 100.0, "uplinks": 200, "rx_ok": 200, "rx_crcfail": 0, "decode": 1.0, "plain_frac": 0.0, "to_li": 0, "kbps": 7.07, "secs": 20.0}
+{"label": "pcr0-dl-b3", "dir": "dl", "rate": 12, "burst_sym": 3.0, "burst_us": 945, "pct": 50, "lq_mean": 100.0, "uplinks": 200, "rx_ok": 198, "rx_crcfail": 1, "decode": 0.99, "plain_frac": 0.0, "to_li": 2, "kbps": 7.0, "secs": 20.0}
+{"label": "pcr0-dl-b3", "dir": "dl", "rate": 12, "burst_sym": 3.0, "burst_us": 945, "pct": 100, "lq_mean": 100.0, "uplinks": 200, "rx_ok": 197, "rx_crcfail": 1, "decode": 0.985, "plain_frac": 0.0, "to_li": 3, "kbps": 6.96, "secs": 20.0}
+# reached rate 12 after 1 switch attempt(s)
+# pcr1-dl-b3: rate 12 (SF7, 406 kHz), symbol 315 us, 3.0 symbol bursts
+{"label": "pcr1-dl-b3", "dir": "dl", "rate": 12, "burst_sym": 3.0, "burst_us": 945, "pct": 0, "lq_mean": 100.0, "uplinks": 200, "rx_ok": 200, "rx_crcfail": 0, "decode": 1.0, "plain_frac": 1.0, "to_li": 0, "kbps": 9.69, "secs": 20.0}
+{"label": "pcr1-dl-b3", "dir": "dl", "rate": 12, "burst_sym": 3.0, "burst_us": 945, "pct": 10, "lq_mean": 100.0, "uplinks": 200, "rx_ok": 182, "rx_crcfail": 0, "decode": 0.91, "plain_frac": 1.0, "to_li": 4, "kbps": 8.81, "secs": 20.0}
+{"label": "pcr1-dl-b3", "dir": "dl", "rate": 12, "burst_sym": 3.0, "burst_us": 945, "pct": 25, "lq_mean": 100.0, "uplinks": 200, "rx_ok": 145, "rx_crcfail": 0, "decode": 0.725, "plain_frac": 1.0, "to_li": 0, "kbps": 6.98, "secs": 20.0}
+{"label": "pcr1-dl-b3", "dir": "dl", "rate": 12, "burst_sym": 3.0, "burst_us": 945, "pct": 50, "lq_mean": 100.0, "uplinks": 200, "rx_ok": 104, "rx_crcfail": 0, "decode": 0.52, "plain_frac": 1.0, "to_li": 0, "kbps": 5.0, "secs": 20.0}
+{"label": "pcr1-dl-b3", "dir": "dl", "rate": 12, "burst_sym": 3.0, "burst_us": 945, "pct": 100, "lq_mean": 26.9, "uplinks": 925, "rx_ok": 0, "rx_crcfail": 156, "decode": 0.0, "plain_frac": 1.0, "to_li": 0, "kbps": 0.0, "secs": 20.0}
+# reached rate 12 after 1 switch attempt(s)
+# pcr2-dl-b3: rate 12 (SF7, 406 kHz), symbol 315 us, 3.0 symbol bursts
+{"label": "pcr2-dl-b3", "dir": "dl", "rate": 12, "burst_sym": 3.0, "burst_us": 945, "pct": 0, "lq_mean": 100.0, "uplinks": 200, "rx_ok": 200, "rx_crcfail": 0, "decode": 1.0, "plain_frac": 1.0, "to_li": 0, "kbps": 9.63, "secs": 20.0}
+{"label": "pcr2-dl-b3", "dir": "dl", "rate": 12, "burst_sym": 3.0, "burst_us": 945, "pct": 10, "lq_mean": 100.0, "uplinks": 200, "rx_ok": 197, "rx_crcfail": 0, "decode": 0.985, "plain_frac": 0.195, "to_li": 3, "kbps": 7.71, "secs": 20.0}
+{"label": "pcr2-dl-b3", "dir": "dl", "rate": 12, "burst_sym": 3.0, "burst_us": 945, "pct": 25, "lq_mean": 99.5, "uplinks": 200, "rx_ok": 198, "rx_crcfail": 2, "decode": 0.99, "plain_frac": 0.01, "to_li": 1, "kbps": 7.38, "secs": 20.0}
+{"label": "pcr2-dl-b3", "dir": "dl", "rate": 12, "burst_sym": 3.0, "burst_us": 945, "pct": 50, "lq_mean": 99.5, "uplinks": 200, "rx_ok": 198, "rx_crcfail": 1, "decode": 0.99, "plain_frac": 0.015, "to_li": 1, "kbps": 7.38, "secs": 20.0}
+{"label": "pcr2-dl-b3", "dir": "dl", "rate": 12, "burst_sym": 3.0, "burst_us": 945, "pct": 100, "lq_mean": 99.5, "uplinks": 200, "rx_ok": 197, "rx_crcfail": 1, "decode": 0.985, "plain_frac": 0.0, "to_li": 0, "kbps": 7.35, "secs": 20.0}
+# reached rate 12 after 1 switch attempt(s)
+# pcr2t100-up-b3: rate 12 (SF7, 406 kHz), symbol 315 us, 3.0 symbol bursts
+{"label": "pcr2t100-up-b3", "dir": "up", "rate": 12, "burst_sym": 3.0, "burst_us": 945, "pct": 10, "lq_mean": 92.2, "uplinks": 200, "rx_ok": 180, "rx_crcfail": 18, "decode": 0.9, "plain_frac": 0.899, "to_li": 2, "kbps": 8.98, "secs": 20.0}
+{"label": "pcr2t100-up-b3", "dir": "up", "rate": 12, "burst_sym": 3.0, "burst_us": 945, "pct": 15, "lq_mean": 86.7, "uplinks": 200, "rx_ok": 173, "rx_crcfail": 25, "decode": 0.865, "plain_frac": 0.793, "to_li": 3, "kbps": 8.38, "secs": 20.0}
+{"label": "pcr2t100-up-b3", "dir": "up", "rate": 12, "burst_sym": 3.0, "burst_us": 945, "pct": 20, "lq_mean": 92.9, "uplinks": 200, "rx_ok": 188, "rx_crcfail": 10, "decode": 0.94, "plain_frac": 0.273, "to_li": 4, "kbps": 7.95, "secs": 20.0}
+{"label": "pcr2t100-up-b3", "dir": "up", "rate": 12, "burst_sym": 3.0, "burst_us": 945, "pct": 25, "lq_mean": 97.7, "uplinks": 200, "rx_ok": 193, "rx_crcfail": 4, "decode": 0.965, "plain_frac": 0.051, "to_li": 1, "kbps": 7.71, "secs": 20.0}
+{"label": "pcr2t100-up-b3", "dir": "up", "rate": 12, "burst_sym": 3.0, "burst_us": 945, "pct": 35, "lq_mean": 99.3, "uplinks": 200, "rx_ok": 195, "rx_crcfail": 2, "decode": 0.975, "plain_frac": 0.01, "to_li": 1, "kbps": 8.11, "secs": 20.0}
+# reached rate 12 after 1 switch attempt(s)
+# pcr2t150-up-b3: rate 12 (SF7, 406 kHz), symbol 315 us, 3.0 symbol bursts
+{"label": "pcr2t150-up-b3", "dir": "up", "rate": 12, "burst_sym": 3.0, "burst_us": 945, "pct": 10, "lq_mean": 91.4, "uplinks": 200, "rx_ok": 180, "rx_crcfail": 18, "decode": 0.9, "plain_frac": 1.0, "to_li": 0, "kbps": 9.21, "secs": 20.0}
+{"label": "pcr2t150-up-b3", "dir": "up", "rate": 12, "burst_sym": 3.0, "burst_us": 945, "pct": 15, "lq_mean": 84.5, "uplinks": 200, "rx_ok": 170, "rx_crcfail": 28, "decode": 0.85, "plain_frac": 0.798, "to_li": 3, "kbps": 8.23, "secs": 20.0}
+{"label": "pcr2t150-up-b3", "dir": "up", "rate": 12, "burst_sym": 3.0, "burst_us": 945, "pct": 20, "lq_mean": 84.1, "uplinks": 200, "rx_ok": 165, "rx_crcfail": 33, "decode": 0.825, "plain_frac": 0.848, "to_li": 3, "kbps": 8.1, "secs": 20.0}
+{"label": "pcr2t150-up-b3", "dir": "up", "rate": 12, "burst_sym": 3.0, "burst_us": 945, "pct": 25, "lq_mean": 81.8, "uplinks": 200, "rx_ok": 160, "rx_crcfail": 37, "decode": 0.8, "plain_frac": 0.702, "to_li": 5, "kbps": 7.52, "secs": 20.0}
+{"label": "pcr2t150-up-b3", "dir": "up", "rate": 12, "burst_sym": 3.0, "burst_us": 945, "pct": 35, "lq_mean": 80.8, "uplinks": 200, "rx_ok": 162, "rx_crcfail": 36, "decode": 0.81, "plain_frac": 0.54, "to_li": 4, "kbps": 7.24, "secs": 20.0}
+# reached rate 12 after 1 switch attempt(s)
+# pcr2t200-up-b3: rate 12 (SF7, 406 kHz), symbol 315 us, 3.0 symbol bursts
+{"label": "pcr2t200-up-b3", "dir": "up", "rate": 12, "burst_sym": 3.0, "burst_us": 945, "pct": 10, "lq_mean": 91.4, "uplinks": 200, "rx_ok": 180, "rx_crcfail": 18, "decode": 0.9, "plain_frac": 1.0, "to_li": 0, "kbps": 9.21, "secs": 20.0}
+{"label": "pcr2t200-up-b3", "dir": "up", "rate": 12, "burst_sym": 3.0, "burst_us": 945, "pct": 15, "lq_mean": 83.4, "uplinks": 200, "rx_ok": 166, "rx_crcfail": 32, "decode": 0.83, "plain_frac": 0.848, "to_li": 3, "kbps": 8.15, "secs": 20.0}
+{"label": "pcr2t200-up-b3", "dir": "up", "rate": 12, "burst_sym": 3.0, "burst_us": 945, "pct": 20, "lq_mean": 82.9, "uplinks": 200, "rx_ok": 164, "rx_crcfail": 34, "decode": 0.82, "plain_frac": 0.949, "to_li": 1, "kbps": 8.28, "secs": 20.0}
+{"label": "pcr2t200-up-b3", "dir": "up", "rate": 12, "burst_sym": 3.0, "burst_us": 945, "pct": 25, "lq_mean": 78.1, "uplinks": 200, "rx_ok": 151, "rx_crcfail": 47, "decode": 0.755, "plain_frac": 0.848, "to_li": 2, "kbps": 7.38, "secs": 20.0}
+{"label": "pcr2t200-up-b3", "dir": "up", "rate": 12, "burst_sym": 3.0, "burst_us": 945, "pct": 35, "lq_mean": 75.3, "uplinks": 200, "rx_ok": 154, "rx_crcfail": 44, "decode": 0.77, "plain_frac": 0.581, "to_li": 4, "kbps": 6.93, "secs": 20.0}
+# reached rate 12 after 1 switch attempt(s)
+# pcr2t250-up-b3: rate 12 (SF7, 406 kHz), symbol 315 us, 3.0 symbol bursts
+{"label": "pcr2t250-up-b3", "dir": "up", "rate": 12, "burst_sym": 3.0, "burst_us": 945, "pct": 10, "lq_mean": 91.5, "uplinks": 200, "rx_ok": 179, "rx_crcfail": 18, "decode": 0.895, "plain_frac": 1.0, "to_li": 0, "kbps": 9.16, "secs": 20.0}
+{"label": "pcr2t250-up-b3", "dir": "up", "rate": 12, "burst_sym": 3.0, "burst_us": 945, "pct": 15, "lq_mean": 81.2, "uplinks": 200, "rx_ok": 161, "rx_crcfail": 36, "decode": 0.805, "plain_frac": 1.0, "to_li": 0, "kbps": 8.24, "secs": 20.0}
+{"label": "pcr2t250-up-b3", "dir": "up", "rate": 12, "burst_sym": 3.0, "burst_us": 945, "pct": 20, "lq_mean": 82.2, "uplinks": 200, "rx_ok": 161, "rx_crcfail": 37, "decode": 0.805, "plain_frac": 1.0, "to_li": 0, "kbps": 8.24, "secs": 20.0}
+{"label": "pcr2t250-up-b3", "dir": "up", "rate": 12, "burst_sym": 3.0, "burst_us": 945, "pct": 25, "lq_mean": 76.2, "uplinks": 200, "rx_ok": 146, "rx_crcfail": 51, "decode": 0.73, "plain_frac": 0.949, "to_li": 1, "kbps": 7.36, "secs": 20.0}
+{"label": "pcr2t250-up-b3", "dir": "up", "rate": 12, "burst_sym": 3.0, "burst_us": 945, "pct": 35, "lq_mean": 70.5, "uplinks": 200, "rx_ok": 138, "rx_crcfail": 60, "decode": 0.69, "plain_frac": 0.803, "to_li": 4, "kbps": 6.62, "secs": 20.0}
+# reached rate 12 after 1 switch attempt(s)
+# pcr2g-up-b3: rate 12 (SF7, 406 kHz), symbol 315 us, 3.0 symbol bursts
+{"label": "pcr2g-up-b3", "dir": "up", "rate": 12, "burst_sym": 3.0, "burst_us": 945, "pct": 0, "lq_mean": 100.0, "uplinks": 200, "rx_ok": 198, "rx_crcfail": 0, "decode": 0.99, "plain_frac": 1.0, "to_li": 0, "kbps": 10.13, "secs": 20.0}
+{"label": "pcr2g-up-b3", "dir": "up", "rate": 12, "burst_sym": 3.0, "burst_us": 945, "pct": 10, "lq_mean": 91.5, "uplinks": 200, "rx_ok": 180, "rx_crcfail": 18, "decode": 0.9, "plain_frac": 1.0, "to_li": 0, "kbps": 9.21, "secs": 20.0}
+{"label": "pcr2g-up-b3", "dir": "up", "rate": 12, "burst_sym": 3.0, "burst_us": 945, "pct": 20, "lq_mean": 77.0, "uplinks": 200, "rx_ok": 152, "rx_crcfail": 46, "decode": 0.76, "plain_frac": 1.0, "to_li": 0, "kbps": 7.78, "secs": 20.0}
+{"label": "pcr2g-up-b3", "dir": "up", "rate": 12, "burst_sym": 3.0, "burst_us": 945, "pct": 25, "lq_mean": 76.8, "uplinks": 200, "rx_ok": 151, "rx_crcfail": 47, "decode": 0.755, "plain_frac": 1.0, "to_li": 0, "kbps": 7.73, "secs": 20.0}
+{"label": "pcr2g-up-b3", "dir": "up", "rate": 12, "burst_sym": 3.0, "burst_us": 945, "pct": 35, "lq_mean": 68.8, "uplinks": 200, "rx_ok": 130, "rx_crcfail": 68, "decode": 0.65, "plain_frac": 1.0, "to_li": 0, "kbps": 6.65, "secs": 20.0}
+{"label": "pcr2g-up-b3", "dir": "up", "rate": 12, "burst_sym": 3.0, "burst_us": 945, "pct": 50, "lq_mean": 67.2, "uplinks": 200, "rx_ok": 131, "rx_crcfail": 67, "decode": 0.655, "plain_frac": 0.652, "to_li": 1, "kbps": 5.9, "secs": 20.0}
+{"label": "pcr2g-up-b3", "dir": "up", "rate": 12, "burst_sym": 3.0, "burst_us": 945, "pct": 100, "lq_mean": 80.8, "uplinks": 200, "rx_ok": 173, "rx_crcfail": 23, "decode": 0.865, "plain_frac": 0.121, "to_li": 0, "kbps": 6.85, "secs": 20.0}
+# reached rate 12 after 1 switch attempt(s)
+# pcr2g-dl-b3: rate 12 (SF7, 406 kHz), symbol 315 us, 3.0 symbol bursts
+{"label": "pcr2g-dl-b3", "dir": "dl", "rate": 12, "burst_sym": 3.0, "burst_us": 945, "pct": 0, "lq_mean": 96.5, "uplinks": 200, "rx_ok": 200, "rx_crcfail": 0, "decode": 1.0, "plain_frac": 1.0, "to_li": 0, "kbps": 9.73, "secs": 20.0}
+{"label": "pcr2g-dl-b3", "dir": "dl", "rate": 12, "burst_sym": 3.0, "burst_us": 945, "pct": 10, "lq_mean": 100.0, "uplinks": 200, "rx_ok": 181, "rx_crcfail": 1, "decode": 0.905, "plain_frac": 1.0, "to_li": 0, "kbps": 8.81, "secs": 20.0}
+{"label": "pcr2g-dl-b3", "dir": "dl", "rate": 12, "burst_sym": 3.0, "burst_us": 945, "pct": 20, "lq_mean": 100.0, "uplinks": 200, "rx_ok": 167, "rx_crcfail": 0, "decode": 0.835, "plain_frac": 0.66, "to_li": 3, "kbps": 7.37, "secs": 20.0}
+{"label": "pcr2g-dl-b3", "dir": "dl", "rate": 12, "burst_sym": 3.0, "burst_us": 945, "pct": 25, "lq_mean": 100.0, "uplinks": 200, "rx_ok": 174, "rx_crcfail": 0, "decode": 0.87, "plain_frac": 0.45, "to_li": 3, "kbps": 7.26, "secs": 20.0}
+{"label": "pcr2g-dl-b3", "dir": "dl", "rate": 12, "burst_sym": 3.0, "burst_us": 945, "pct": 35, "lq_mean": 100.0, "uplinks": 200, "rx_ok": 193, "rx_crcfail": 0, "decode": 0.965, "plain_frac": 0.08, "to_li": 0, "kbps": 7.35, "secs": 20.0}
+{"label": "pcr2g-dl-b3", "dir": "dl", "rate": 12, "burst_sym": 3.0, "burst_us": 945, "pct": 50, "lq_mean": 100.0, "uplinks": 200, "rx_ok": 196, "rx_crcfail": 0, "decode": 0.98, "plain_frac": 0.04, "to_li": 0, "kbps": 7.42, "secs": 20.0}
+{"label": "pcr2g-dl-b3", "dir": "dl", "rate": 12, "burst_sym": 3.0, "burst_us": 945, "pct": 100, "lq_mean": 99.7, "uplinks": 200, "rx_ok": 190, "rx_crcfail": 0, "decode": 0.95, "plain_frac": 0.04, "to_li": 0, "kbps": 7.12, "secs": 20.0}
+# reached rate 12 after 1 switch attempt(s)
+# pcr0fix-up-b3: rate 12 (SF7, 406 kHz), symbol 315 us, 3.0 symbol bursts
+{"label": "pcr0fix-up-b3", "dir": "up", "rate": 12, "burst_sym": 3.0, "burst_us": 945, "pct": 0, "lq_mean": 100.0, "uplinks": 200, "rx_ok": 198, "rx_crcfail": 0, "decode": 0.99, "plain_frac": 0.0, "to_li": 0, "kbps": 7.84, "secs": 20.0}
+{"label": "pcr0fix-up-b3", "dir": "up", "rate": 12, "burst_sym": 3.0, "burst_us": 945, "pct": 10, "lq_mean": 100.0, "uplinks": 200, "rx_ok": 198, "rx_crcfail": 0, "decode": 0.99, "plain_frac": 0.0, "to_li": 0, "kbps": 7.84, "secs": 20.0}
+{"label": "pcr0fix-up-b3", "dir": "up", "rate": 12, "burst_sym": 3.0, "burst_us": 945, "pct": 20, "lq_mean": 100.0, "uplinks": 200, "rx_ok": 198, "rx_crcfail": 0, "decode": 0.99, "plain_frac": 0.0, "to_li": 0, "kbps": 7.84, "secs": 20.0}
+{"label": "pcr0fix-up-b3", "dir": "up", "rate": 12, "burst_sym": 3.0, "burst_us": 945, "pct": 25, "lq_mean": 100.0, "uplinks": 200, "rx_ok": 198, "rx_crcfail": 0, "decode": 0.99, "plain_frac": 0.0, "to_li": 0, "kbps": 7.84, "secs": 20.0}
+{"label": "pcr0fix-up-b3", "dir": "up", "rate": 12, "burst_sym": 3.0, "burst_us": 945, "pct": 35, "lq_mean": 100.0, "uplinks": 200, "rx_ok": 198, "rx_crcfail": 0, "decode": 0.99, "plain_frac": 0.0, "to_li": 0, "kbps": 7.84, "secs": 20.0}
+{"label": "pcr0fix-up-b3", "dir": "up", "rate": 12, "burst_sym": 3.0, "burst_us": 945, "pct": 50, "lq_mean": 100.0, "uplinks": 200, "rx_ok": 198, "rx_crcfail": 0, "decode": 0.99, "plain_frac": 0.0, "to_li": 0, "kbps": 7.84, "secs": 20.0}
+{"label": "pcr0fix-up-b3", "dir": "up", "rate": 12, "burst_sym": 3.0, "burst_us": 945, "pct": 100, "lq_mean": 99.5, "uplinks": 200, "rx_ok": 197, "rx_crcfail": 0, "decode": 0.985, "plain_frac": 0.0, "to_li": 0, "kbps": 7.8, "secs": 20.0}
+# reached rate 12 after 1 switch attempt(s)
+# pcr1fix-up-b3: rate 12 (SF7, 406 kHz), symbol 315 us, 3.0 symbol bursts
+{"label": "pcr1fix-up-b3", "dir": "up", "rate": 12, "burst_sym": 3.0, "burst_us": 945, "pct": 0, "lq_mean": 100.0, "uplinks": 200, "rx_ok": 198, "rx_crcfail": 0, "decode": 0.99, "plain_frac": 1.0, "to_li": 0, "kbps": 10.13, "secs": 20.0}
+{"label": "pcr1fix-up-b3", "dir": "up", "rate": 12, "burst_sym": 3.0, "burst_us": 945, "pct": 10, "lq_mean": 91.5, "uplinks": 200, "rx_ok": 180, "rx_crcfail": 18, "decode": 0.9, "plain_frac": 1.0, "to_li": 0, "kbps": 9.21, "secs": 20.0}
+{"label": "pcr1fix-up-b3", "dir": "up", "rate": 12, "burst_sym": 3.0, "burst_us": 945, "pct": 20, "lq_mean": 77.0, "uplinks": 200, "rx_ok": 152, "rx_crcfail": 45, "decode": 0.76, "plain_frac": 1.0, "to_li": 0, "kbps": 7.78, "secs": 20.0}
+{"label": "pcr1fix-up-b3", "dir": "up", "rate": 12, "burst_sym": 3.0, "burst_us": 945, "pct": 25, "lq_mean": 76.8, "uplinks": 200, "rx_ok": 151, "rx_crcfail": 47, "decode": 0.755, "plain_frac": 1.0, "to_li": 0, "kbps": 7.73, "secs": 20.0}
+{"label": "pcr1fix-up-b3", "dir": "up", "rate": 12, "burst_sym": 3.0, "burst_us": 945, "pct": 35, "lq_mean": 68.8, "uplinks": 200, "rx_ok": 130, "rx_crcfail": 68, "decode": 0.65, "plain_frac": 1.0, "to_li": 0, "kbps": 6.65, "secs": 20.0}
+{"label": "pcr1fix-up-b3", "dir": "up", "rate": 12, "burst_sym": 3.0, "burst_us": 945, "pct": 50, "lq_mean": 51.6, "uplinks": 190, "rx_ok": 98, "rx_crcfail": 100, "decode": 0.516, "plain_frac": 1.0, "to_li": 7, "kbps": 5.02, "secs": 20.0}
+{"label": "pcr1fix-up-b3", "dir": "up", "rate": 12, "burst_sym": 3.0, "burst_us": 945, "pct": 100, "lq_mean": 2.8, "uplinks": 815, "rx_ok": 0, "rx_crcfail": 24, "decode": 0.0, "plain_frac": 1.0, "to_li": 0, "kbps": 0.0, "secs": 20.0}
+# reached rate 12 after 1 switch attempt(s)
+# pcr2fix-up-b3: rate 12 (SF7, 406 kHz), symbol 315 us, 3.0 symbol bursts
+{"label": "pcr2fix-up-b3", "dir": "up", "rate": 12, "burst_sym": 3.0, "burst_us": 945, "pct": 0, "lq_mean": 100.0, "uplinks": 200, "rx_ok": 197, "rx_crcfail": 0, "decode": 0.985, "plain_frac": 1.0, "to_li": 0, "kbps": 10.08, "secs": 20.0}
+{"label": "pcr2fix-up-b3", "dir": "up", "rate": 12, "burst_sym": 3.0, "burst_us": 945, "pct": 10, "lq_mean": 91.5, "uplinks": 200, "rx_ok": 179, "rx_crcfail": 18, "decode": 0.895, "plain_frac": 1.0, "to_li": 0, "kbps": 9.16, "secs": 20.0}
+{"label": "pcr2fix-up-b3", "dir": "up", "rate": 12, "burst_sym": 3.0, "burst_us": 945, "pct": 20, "lq_mean": 77.0, "uplinks": 200, "rx_ok": 151, "rx_crcfail": 45, "decode": 0.755, "plain_frac": 1.0, "to_li": 0, "kbps": 7.73, "secs": 20.0}
+{"label": "pcr2fix-up-b3", "dir": "up", "rate": 12, "burst_sym": 3.0, "burst_us": 945, "pct": 25, "lq_mean": 76.8, "uplinks": 200, "rx_ok": 150, "rx_crcfail": 47, "decode": 0.75, "plain_frac": 1.0, "to_li": 0, "kbps": 7.68, "secs": 20.0}
+{"label": "pcr2fix-up-b3", "dir": "up", "rate": 12, "burst_sym": 3.0, "burst_us": 945, "pct": 35, "lq_mean": 69.4, "uplinks": 200, "rx_ok": 131, "rx_crcfail": 66, "decode": 0.655, "plain_frac": 0.949, "to_li": 1, "kbps": 6.59, "secs": 20.0}
+{"label": "pcr2fix-up-b3", "dir": "up", "rate": 12, "burst_sym": 3.0, "burst_us": 945, "pct": 50, "lq_mean": 70.2, "uplinks": 200, "rx_ok": 154, "rx_crcfail": 43, "decode": 0.77, "plain_frac": 0.384, "to_li": 1, "kbps": 6.46, "secs": 20.0}
+{"label": "pcr2fix-up-b3", "dir": "up", "rate": 12, "burst_sym": 3.0, "burst_us": 945, "pct": 100, "lq_mean": 94.8, "uplinks": 200, "rx_ok": 190, "rx_crcfail": 8, "decode": 0.95, "plain_frac": 0.04, "to_li": 0, "kbps": 7.52, "secs": 20.0}
+# reached rate 12 after 1 switch attempt(s)
+# pcr0fx2-up-b3: rate 12 (SF7, 406 kHz), symbol 315 us, 3.0 symbol bursts
+{"label": "pcr0fx2-up-b3", "dir": "up", "rate": 12, "burst_sym": 3.0, "burst_us": 945, "pct": 0, "lq_mean": 100.0, "uplinks": 200, "rx_ok": 198, "rx_crcfail": 0, "decode": 0.99, "plain_frac": 0.0, "to_li": 0, "kbps": 7.84, "secs": 20.0}
+{"label": "pcr0fx2-up-b3", "dir": "up", "rate": 12, "burst_sym": 3.0, "burst_us": 945, "pct": 10, "lq_mean": 100.0, "uplinks": 200, "rx_ok": 198, "rx_crcfail": 0, "decode": 0.99, "plain_frac": 0.0, "to_li": 0, "kbps": 7.84, "secs": 20.0}
+{"label": "pcr0fx2-up-b3", "dir": "up", "rate": 12, "burst_sym": 3.0, "burst_us": 945, "pct": 20, "lq_mean": 100.0, "uplinks": 200, "rx_ok": 198, "rx_crcfail": 0, "decode": 0.99, "plain_frac": 0.0, "to_li": 0, "kbps": 7.84, "secs": 20.0}
+{"label": "pcr0fx2-up-b3", "dir": "up", "rate": 12, "burst_sym": 3.0, "burst_us": 945, "pct": 25, "lq_mean": 100.0, "uplinks": 200, "rx_ok": 198, "rx_crcfail": 0, "decode": 0.99, "plain_frac": 0.0, "to_li": 0, "kbps": 7.84, "secs": 20.0}
+{"label": "pcr0fx2-up-b3", "dir": "up", "rate": 12, "burst_sym": 3.0, "burst_us": 945, "pct": 35, "lq_mean": 100.0, "uplinks": 200, "rx_ok": 198, "rx_crcfail": 0, "decode": 0.99, "plain_frac": 0.0, "to_li": 0, "kbps": 7.84, "secs": 20.0}
+{"label": "pcr0fx2-up-b3", "dir": "up", "rate": 12, "burst_sym": 3.0, "burst_us": 945, "pct": 50, "lq_mean": 100.0, "uplinks": 200, "rx_ok": 198, "rx_crcfail": 0, "decode": 0.99, "plain_frac": 0.0, "to_li": 0, "kbps": 7.84, "secs": 20.0}
+{"label": "pcr0fx2-up-b3", "dir": "up", "rate": 12, "burst_sym": 3.0, "burst_us": 945, "pct": 100, "lq_mean": 99.5, "uplinks": 200, "rx_ok": 197, "rx_crcfail": 0, "decode": 0.985, "plain_frac": 0.0, "to_li": 0, "kbps": 7.8, "secs": 20.0}
+# reached rate 12 after 1 switch attempt(s)
+# pcr1fx2-up-b3: rate 12 (SF7, 406 kHz), symbol 315 us, 3.0 symbol bursts
+{"label": "pcr1fx2-up-b3", "dir": "up", "rate": 12, "burst_sym": 3.0, "burst_us": 945, "pct": 0, "lq_mean": 100.0, "uplinks": 200, "rx_ok": 198, "rx_crcfail": 0, "decode": 0.99, "plain_frac": 1.0, "to_li": 0, "kbps": 10.13, "secs": 20.0}
+{"label": "pcr1fx2-up-b3", "dir": "up", "rate": 12, "burst_sym": 3.0, "burst_us": 945, "pct": 10, "lq_mean": 91.5, "uplinks": 200, "rx_ok": 180, "rx_crcfail": 18, "decode": 0.9, "plain_frac": 1.0, "to_li": 0, "kbps": 9.18, "secs": 20.1}
+{"label": "pcr1fx2-up-b3", "dir": "up", "rate": 12, "burst_sym": 3.0, "burst_us": 945, "pct": 20, "lq_mean": 77.0, "uplinks": 200, "rx_ok": 152, "rx_crcfail": 45, "decode": 0.76, "plain_frac": 1.0, "to_li": 0, "kbps": 7.78, "secs": 20.0}
+{"label": "pcr1fx2-up-b3", "dir": "up", "rate": 12, "burst_sym": 3.0, "burst_us": 945, "pct": 25, "lq_mean": 76.8, "uplinks": 190, "rx_ok": 151, "rx_crcfail": 47, "decode": 0.795, "plain_frac": 1.0, "to_li": 0, "kbps": 7.73, "secs": 20.0}
+{"label": "pcr1fx2-up-b3", "dir": "up", "rate": 12, "burst_sym": 3.0, "burst_us": 945, "pct": 35, "lq_mean": 68.2, "uplinks": 200, "rx_ok": 128, "rx_crcfail": 70, "decode": 0.64, "plain_frac": 1.0, "to_li": 0, "kbps": 6.55, "secs": 20.0}
+{"label": "pcr1fx2-up-b3", "dir": "up", "rate": 12, "burst_sym": 3.0, "burst_us": 945, "pct": 50, "lq_mean": 51.6, "uplinks": 200, "rx_ok": 98, "rx_crcfail": 99, "decode": 0.49, "plain_frac": 1.0, "to_li": 7, "kbps": 5.02, "secs": 20.0}
+{"label": "pcr1fx2-up-b3", "dir": "up", "rate": 12, "burst_sym": 3.0, "burst_us": 945, "pct": 100, "lq_mean": 2.8, "uplinks": 805, "rx_ok": 0, "rx_crcfail": 24, "decode": 0.0, "plain_frac": 1.0, "to_li": 0, "kbps": 0.0, "secs": 20.0}
+# reached rate 12 after 1 switch attempt(s)
+# pcr2fx2-up-b3: rate 12 (SF7, 406 kHz), symbol 315 us, 3.0 symbol bursts
+{"label": "pcr2fx2-up-b3", "dir": "up", "rate": 12, "burst_sym": 3.0, "burst_us": 945, "pct": 0, "lq_mean": 100.0, "uplinks": 200, "rx_ok": 198, "rx_crcfail": 0, "decode": 0.99, "plain_frac": 1.0, "to_li": 0, "kbps": 10.13, "secs": 20.0}
+{"label": "pcr2fx2-up-b3", "dir": "up", "rate": 12, "burst_sym": 3.0, "burst_us": 945, "pct": 10, "lq_mean": 91.3, "uplinks": 200, "rx_ok": 180, "rx_crcfail": 18, "decode": 0.9, "plain_frac": 1.0, "to_li": 0, "kbps": 9.21, "secs": 20.0}
+{"label": "pcr2fx2-up-b3", "dir": "up", "rate": 12, "burst_sym": 3.0, "burst_us": 945, "pct": 20, "lq_mean": 77.1, "uplinks": 200, "rx_ok": 152, "rx_crcfail": 44, "decode": 0.76, "plain_frac": 1.0, "to_li": 0, "kbps": 7.78, "secs": 20.0}
+{"label": "pcr2fx2-up-b3", "dir": "up", "rate": 12, "burst_sym": 3.0, "burst_us": 945, "pct": 25, "lq_mean": 76.1, "uplinks": 200, "rx_ok": 151, "rx_crcfail": 46, "decode": 0.755, "plain_frac": 1.0, "to_li": 0, "kbps": 7.73, "secs": 20.0}
+{"label": "pcr2fx2-up-b3", "dir": "up", "rate": 12, "burst_sym": 3.0, "burst_us": 945, "pct": 35, "lq_mean": 66.5, "uplinks": 200, "rx_ok": 129, "rx_crcfail": 69, "decode": 0.645, "plain_frac": 1.0, "to_li": 0, "kbps": 6.6, "secs": 20.0}
+{"label": "pcr2fx2-up-b3", "dir": "up", "rate": 12, "burst_sym": 3.0, "burst_us": 945, "pct": 50, "lq_mean": 69.8, "uplinks": 200, "rx_ok": 132, "rx_crcfail": 65, "decode": 0.66, "plain_frac": 0.687, "to_li": 1, "kbps": 6.05, "secs": 20.0}
+{"label": "pcr2fx2-up-b3", "dir": "up", "rate": 12, "burst_sym": 3.0, "burst_us": 945, "pct": 100, "lq_mean": 85.9, "uplinks": 200, "rx_ok": 182, "rx_crcfail": 16, "decode": 0.91, "plain_frac": 0.081, "to_li": 0, "kbps": 7.2, "secs": 20.0}
+# reached rate 12 after 1 switch attempt(s)
+# pcr2nf-up-b3: rate 12 (SF7, 406 kHz), symbol 315 us, 3.0 symbol bursts
+{"label": "pcr2nf-up-b3", "dir": "up", "rate": 12, "burst_sym": 3.0, "burst_us": 945, "pct": 0, "lq_mean": 100.0, "uplinks": 200, "rx_ok": 198, "rx_crcfail": 0, "decode": 0.99, "plain_frac": 1.0, "to_li": 0, "kbps": 10.13, "secs": 20.0}
+{"label": "pcr2nf-up-b3", "dir": "up", "rate": 12, "burst_sym": 3.0, "burst_us": 945, "pct": 10, "lq_mean": 91.5, "uplinks": 200, "rx_ok": 180, "rx_crcfail": 18, "decode": 0.9, "plain_frac": 1.0, "to_li": 0, "kbps": 9.21, "secs": 20.0}
+{"label": "pcr2nf-up-b3", "dir": "up", "rate": 12, "burst_sym": 3.0, "burst_us": 945, "pct": 20, "lq_mean": 77.0, "uplinks": 200, "rx_ok": 152, "rx_crcfail": 45, "decode": 0.76, "plain_frac": 1.0, "to_li": 0, "kbps": 7.78, "secs": 20.0}
+{"label": "pcr2nf-up-b3", "dir": "up", "rate": 12, "burst_sym": 3.0, "burst_us": 945, "pct": 25, "lq_mean": 77.0, "uplinks": 200, "rx_ok": 152, "rx_crcfail": 46, "decode": 0.76, "plain_frac": 1.0, "to_li": 0, "kbps": 7.78, "secs": 20.0}
+{"label": "pcr2nf-up-b3", "dir": "up", "rate": 12, "burst_sym": 3.0, "burst_us": 945, "pct": 35, "lq_mean": 69.0, "uplinks": 200, "rx_ok": 131, "rx_crcfail": 67, "decode": 0.655, "plain_frac": 1.0, "to_li": 0, "kbps": 6.71, "secs": 20.0}
+{"label": "pcr2nf-up-b3", "dir": "up", "rate": 12, "burst_sym": 3.0, "burst_us": 945, "pct": 50, "lq_mean": 51.3, "uplinks": 200, "rx_ok": 97, "rx_crcfail": 101, "decode": 0.485, "plain_frac": 1.0, "to_li": 0, "kbps": 4.96, "secs": 20.0}
+{"label": "pcr2nf-up-b3", "dir": "up", "rate": 12, "burst_sym": 3.0, "burst_us": 945, "pct": 100, "lq_mean": 0.0, "uplinks": 900, "rx_ok": 0, "rx_crcfail": 3, "decode": 0.0, "plain_frac": 1.0, "to_li": 0, "kbps": 0.0, "secs": 20.0}
+# reached rate 12 after 1 switch attempt(s)
+# pcr0fx-dl-b3: rate 12 (SF7, 406 kHz), symbol 315 us, 3.0 symbol bursts
+{"label": "pcr0fx-dl-b3", "dir": "dl", "rate": 12, "burst_sym": 3.0, "burst_us": 945, "pct": 0, "lq_mean": 99.3, "uplinks": 200, "rx_ok": 200, "rx_crcfail": 0, "decode": 1.0, "plain_frac": 0.0, "to_li": 0, "kbps": 7.04, "secs": 20.0}
+{"label": "pcr0fx-dl-b3", "dir": "dl", "rate": 12, "burst_sym": 3.0, "burst_us": 945, "pct": 10, "lq_mean": 100.0, "uplinks": 200, "rx_ok": 199, "rx_crcfail": 0, "decode": 0.995, "plain_frac": 0.0, "to_li": 0, "kbps": 7.0, "secs": 20.0}
+{"label": "pcr0fx-dl-b3", "dir": "dl", "rate": 12, "burst_sym": 3.0, "burst_us": 945, "pct": 20, "lq_mean": 100.0, "uplinks": 200, "rx_ok": 199, "rx_crcfail": 0, "decode": 0.995, "plain_frac": 0.0, "to_li": 0, "kbps": 7.0, "secs": 20.0}
+{"label": "pcr0fx-dl-b3", "dir": "dl", "rate": 12, "burst_sym": 3.0, "burst_us": 945, "pct": 25, "lq_mean": 100.0, "uplinks": 200, "rx_ok": 200, "rx_crcfail": 0, "decode": 1.0, "plain_frac": 0.0, "to_li": 0, "kbps": 7.04, "secs": 20.0}
+{"label": "pcr0fx-dl-b3", "dir": "dl", "rate": 12, "burst_sym": 3.0, "burst_us": 945, "pct": 35, "lq_mean": 100.0, "uplinks": 200, "rx_ok": 200, "rx_crcfail": 0, "decode": 1.0, "plain_frac": 0.0, "to_li": 0, "kbps": 7.04, "secs": 20.0}
+{"label": "pcr0fx-dl-b3", "dir": "dl", "rate": 12, "burst_sym": 3.0, "burst_us": 945, "pct": 50, "lq_mean": 100.0, "uplinks": 200, "rx_ok": 199, "rx_crcfail": 1, "decode": 0.995, "plain_frac": 0.0, "to_li": 0, "kbps": 7.03, "secs": 20.0}
+{"label": "pcr0fx-dl-b3", "dir": "dl", "rate": 12, "burst_sym": 3.0, "burst_us": 945, "pct": 100, "lq_mean": 100.0, "uplinks": 200, "rx_ok": 196, "rx_crcfail": 0, "decode": 0.98, "plain_frac": 0.0, "to_li": 0, "kbps": 6.9, "secs": 20.0}
+# reached rate 12 after 1 switch attempt(s)
+# pcr1fx-dl-b3: rate 12 (SF7, 406 kHz), symbol 315 us, 3.0 symbol bursts
+{"label": "pcr1fx-dl-b3", "dir": "dl", "rate": 12, "burst_sym": 3.0, "burst_us": 945, "pct": 0, "lq_mean": 99.4, "uplinks": 200, "rx_ok": 200, "rx_crcfail": 0, "decode": 1.0, "plain_frac": 1.0, "to_li": 0, "kbps": 9.69, "secs": 20.0}
+{"label": "pcr1fx-dl-b3", "dir": "dl", "rate": 12, "burst_sym": 3.0, "burst_us": 945, "pct": 10, "lq_mean": 100.0, "uplinks": 200, "rx_ok": 182, "rx_crcfail": 0, "decode": 0.91, "plain_frac": 1.0, "to_li": 0, "kbps": 8.8, "secs": 20.0}
+{"label": "pcr1fx-dl-b3", "dir": "dl", "rate": 12, "burst_sym": 3.0, "burst_us": 945, "pct": 20, "lq_mean": 99.5, "uplinks": 200, "rx_ok": 153, "rx_crcfail": 1, "decode": 0.765, "plain_frac": 1.0, "to_li": 9, "kbps": 7.39, "secs": 20.0}
+{"label": "pcr1fx-dl-b3", "dir": "dl", "rate": 12, "burst_sym": 3.0, "burst_us": 945, "pct": 25, "lq_mean": 100.0, "uplinks": 200, "rx_ok": 154, "rx_crcfail": 0, "decode": 0.77, "plain_frac": 1.0, "to_li": 12, "kbps": 7.48, "secs": 20.0}
+{"label": "pcr1fx-dl-b3", "dir": "dl", "rate": 12, "burst_sym": 3.0, "burst_us": 945, "pct": 35, "lq_mean": 99.5, "uplinks": 200, "rx_ok": 133, "rx_crcfail": 1, "decode": 0.665, "plain_frac": 1.0, "to_li": 17, "kbps": 6.45, "secs": 20.0}
+{"label": "pcr1fx-dl-b3", "dir": "dl", "rate": 12, "burst_sym": 3.0, "burst_us": 945, "pct": 50, "lq_mean": 99.5, "uplinks": 200, "rx_ok": 101, "rx_crcfail": 3, "decode": 0.505, "plain_frac": 1.0, "to_li": 7, "kbps": 4.96, "secs": 20.0}
+{"label": "pcr1fx-dl-b3", "dir": "dl", "rate": 12, "burst_sym": 3.0, "burst_us": 945, "pct": 100, "lq_mean": 7.3, "uplinks": 1000, "rx_ok": 0, "rx_crcfail": 0, "decode": 0.0, "plain_frac": 1.0, "to_li": 0, "kbps": 0.0, "secs": 20.0}
+# reached rate 12 after 1 switch attempt(s)
+# pcr2nf-dl-b3: rate 12 (SF7, 406 kHz), symbol 315 us, 3.0 symbol bursts
+{"label": "pcr2nf-dl-b3", "dir": "dl", "rate": 12, "burst_sym": 3.0, "burst_us": 945, "pct": 0, "lq_mean": 100.0, "uplinks": 200, "rx_ok": 200, "rx_crcfail": 0, "decode": 1.0, "plain_frac": 1.0, "to_li": 0, "kbps": 9.69, "secs": 20.0}
+{"label": "pcr2nf-dl-b3", "dir": "dl", "rate": 12, "burst_sym": 3.0, "burst_us": 945, "pct": 10, "lq_mean": 100.0, "uplinks": 200, "rx_ok": 182, "rx_crcfail": 0, "decode": 0.91, "plain_frac": 1.0, "to_li": 0, "kbps": 8.81, "secs": 20.0}
+{"label": "pcr2nf-dl-b3", "dir": "dl", "rate": 12, "burst_sym": 3.0, "burst_us": 945, "pct": 20, "lq_mean": 99.5, "uplinks": 200, "rx_ok": 171, "rx_crcfail": 1, "decode": 0.855, "plain_frac": 0.665, "to_li": 3, "kbps": 7.51, "secs": 20.0}
+{"label": "pcr2nf-dl-b3", "dir": "dl", "rate": 12, "burst_sym": 3.0, "burst_us": 945, "pct": 25, "lq_mean": 100.0, "uplinks": 210, "rx_ok": 183, "rx_crcfail": 0, "decode": 0.871, "plain_frac": 0.45, "to_li": 3, "kbps": 7.69, "secs": 20.0}
+{"label": "pcr2nf-dl-b3", "dir": "dl", "rate": 12, "burst_sym": 3.0, "burst_us": 945, "pct": 35, "lq_mean": 100.0, "uplinks": 200, "rx_ok": 180, "rx_crcfail": 0, "decode": 0.9, "plain_frac": 0.255, "to_li": 2, "kbps": 7.01, "secs": 20.0}
+{"label": "pcr2nf-dl-b3", "dir": "dl", "rate": 12, "burst_sym": 3.0, "burst_us": 945, "pct": 50, "lq_mean": 100.0, "uplinks": 200, "rx_ok": 196, "rx_crcfail": 0, "decode": 0.98, "plain_frac": 0.04, "to_li": 0, "kbps": 7.42, "secs": 20.0}
+{"label": "pcr2nf-dl-b3", "dir": "dl", "rate": 12, "burst_sym": 3.0, "burst_us": 945, "pct": 100, "lq_mean": 100.0, "uplinks": 200, "rx_ok": 198, "rx_crcfail": 0, "decode": 0.99, "plain_frac": 0.0, "to_li": 0, "kbps": 7.43, "secs": 20.0}
+# reached rate 12 after 1 switch attempt(s)
+# pcr2v4-up-b3: rate 12 (SF7, 406 kHz), symbol 315 us, 3.0 symbol bursts
+{"label": "pcr2v4-up-b3", "dir": "up", "rate": 12, "burst_sym": 3.0, "burst_us": 945, "pct": 0, "lq_mean": 100.0, "uplinks": 200, "rx_ok": 198, "rx_crcfail": 0, "decode": 0.99, "plain_frac": 1.0, "to_li": 0, "kbps": 10.13, "secs": 20.0}
+{"label": "pcr2v4-up-b3", "dir": "up", "rate": 12, "burst_sym": 3.0, "burst_us": 945, "pct": 10, "lq_mean": 91.5, "uplinks": 200, "rx_ok": 180, "rx_crcfail": 18, "decode": 0.9, "plain_frac": 1.0, "to_li": 0, "kbps": 9.21, "secs": 20.0}
+{"label": "pcr2v4-up-b3", "dir": "up", "rate": 12, "burst_sym": 3.0, "burst_us": 945, "pct": 20, "lq_mean": 82.9, "uplinks": 200, "rx_ok": 163, "rx_crcfail": 34, "decode": 0.815, "plain_frac": 0.854, "to_li": 3, "kbps": 8.0, "secs": 20.0}
+{"label": "pcr2v4-up-b3", "dir": "up", "rate": 12, "burst_sym": 3.0, "burst_us": 945, "pct": 25, "lq_mean": 84.2, "uplinks": 200, "rx_ok": 171, "rx_crcfail": 27, "decode": 0.855, "plain_frac": 0.545, "to_li": 5, "kbps": 7.7, "secs": 20.0}
+{"label": "pcr2v4-up-b3", "dir": "up", "rate": 12, "burst_sym": 3.0, "burst_us": 945, "pct": 35, "lq_mean": 88.3, "uplinks": 200, "rx_ok": 180, "rx_crcfail": 18, "decode": 0.9, "plain_frac": 0.242, "to_li": 1, "kbps": 7.47, "secs": 20.0}
+{"label": "pcr2v4-up-b3", "dir": "up", "rate": 12, "burst_sym": 3.0, "burst_us": 945, "pct": 50, "lq_mean": 97.7, "uplinks": 200, "rx_ok": 194, "rx_crcfail": 4, "decode": 0.97, "plain_frac": 0.04, "to_li": 0, "kbps": 7.73, "secs": 20.0}
+{"label": "pcr2v4-up-b3", "dir": "up", "rate": 12, "burst_sym": 3.0, "burst_us": 945, "pct": 100, "lq_mean": 99.5, "uplinks": 200, "rx_ok": 197, "rx_crcfail": 0, "decode": 0.985, "plain_frac": 0.0, "to_li": 0, "kbps": 7.8, "secs": 20.0}
+# reached rate 12 after 1 switch attempt(s)
+# pcr2v4-dl-b3: rate 12 (SF7, 406 kHz), symbol 315 us, 3.0 symbol bursts
+{"label": "pcr2v4-dl-b3", "dir": "dl", "rate": 12, "burst_sym": 3.0, "burst_us": 945, "pct": 0, "lq_mean": 100.0, "uplinks": 200, "rx_ok": 200, "rx_crcfail": 0, "decode": 1.0, "plain_frac": 1.0, "to_li": 0, "kbps": 9.69, "secs": 20.0}
+{"label": "pcr2v4-dl-b3", "dir": "dl", "rate": 12, "burst_sym": 3.0, "burst_us": 945, "pct": 10, "lq_mean": 100.0, "uplinks": 200, "rx_ok": 182, "rx_crcfail": 0, "decode": 0.91, "plain_frac": 1.0, "to_li": 0, "kbps": 8.8, "secs": 20.0}
+{"label": "pcr2v4-dl-b3", "dir": "dl", "rate": 12, "burst_sym": 3.0, "burst_us": 945, "pct": 20, "lq_mean": 98.3, "uplinks": 200, "rx_ok": 178, "rx_crcfail": 0, "decode": 0.89, "plain_frac": 0.355, "to_li": 1, "kbps": 6.84, "secs": 20.0}
+{"label": "pcr2v4-dl-b3", "dir": "dl", "rate": 12, "burst_sym": 3.0, "burst_us": 945, "pct": 25, "lq_mean": 99.3, "uplinks": 200, "rx_ok": 168, "rx_crcfail": 0, "decode": 0.84, "plain_frac": 0.66, "to_li": 2, "kbps": 7.2, "secs": 20.0}
+{"label": "pcr2v4-dl-b3", "dir": "dl", "rate": 12, "burst_sym": 3.0, "burst_us": 945, "pct": 35, "lq_mean": 97.8, "uplinks": 200, "rx_ok": 164, "rx_crcfail": 0, "decode": 0.82, "plain_frac": 0.38, "to_li": 3, "kbps": 6.36, "secs": 20.0}
+{"label": "pcr2v4-dl-b3", "dir": "dl", "rate": 12, "burst_sym": 3.0, "burst_us": 945, "pct": 50, "lq_mean": 100.0, "uplinks": 200, "rx_ok": 185, "rx_crcfail": 0, "decode": 0.925, "plain_frac": 0.04, "to_li": 0, "kbps": 6.98, "secs": 20.0}
+{"label": "pcr2v4-dl-b3", "dir": "dl", "rate": 12, "burst_sym": 3.0, "burst_us": 945, "pct": 100, "lq_mean": 99.0, "uplinks": 200, "rx_ok": 195, "rx_crcfail": 2, "decode": 0.975, "plain_frac": 0.0, "to_li": 0, "kbps": 7.27, "secs": 20.0}

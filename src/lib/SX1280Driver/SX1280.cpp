@@ -143,7 +143,8 @@ transitioning from FS mode and the other from Standby mode. This causes the tx d
 void SX1280Driver::BenchCwOn(SX12XX_Radio_Number_t r)
 {
     uint8_t buffer;
-    RFAMP.TXenable(r);
+    // the RF switch pins are shared: keep the link radio's PA on if it is transmitting
+    RFAMP.TXenable(currOpmode == SX1280_MODE_TX ? SX12XX_Radio_All : r);
 #if defined(MLINK_BENCH_BURST_CW)
     hal.WriteCommand(SX1280_RADIO_SET_TXCONTINUOUSWAVE, &buffer, 0, r);
 #else
@@ -167,6 +168,12 @@ void SX1280Driver::BenchCwOff(SX12XX_Radio_Number_t r)
         digitalWrite(GPIO_PIN_TX_ENABLE_2, LOW);
     if (r == SX12XX_Radio_1 && GPIO_PIN_TX_ENABLE != UNDEF_PIN)
         digitalWrite(GPIO_PIN_TX_ENABLE, LOW);
+    // give the RF switch back to the link radio: a burst that ran past the uplink's end otherwise left it deaf for
+    // the downlink (and the TX lost exactly the feedback that said its uplink was hit)
+    if (currOpmode == SX1280_MODE_RX_CONT)
+        RFAMP.RXenable();
+    else if (currOpmode == SX1280_MODE_TX)
+        RFAMP.TXenable(transmittingRadio);
 }
 #endif
 
@@ -516,10 +523,13 @@ void ICACHE_RAM_ATTR SX1280Driver::TXnbISR()
 void ICACHE_RAM_ATTR SX1280Driver::TXnb(uint8_t * data, bool sendGeminiBuffer, uint8_t * dataGemini, SX12XX_Radio_Number_t radioNumber)
 {
     transmittingRadio = radioNumber;
+    benchTxCalls++;
+    benchTxFromMode[currOpmode & 7]++;
 
     //catch TX timeout
     if (currOpmode == SX1280_MODE_TX)
     {
+        benchTxTimeout++;
         DBGLN("Timeout!");
         SetMode(fallBackMode, SX12XX_Radio_All);
         ClearIrqStatus(SX1280_IRQ_RADIO_ALL, SX12XX_Radio_All);
