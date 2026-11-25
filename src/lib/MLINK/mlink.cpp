@@ -877,6 +877,7 @@ void MlinkEndpoint::onPacket(const uint8_t *pkt, uint16_t len, uint32_t now)
     if (!ground)
         lastGrant = pkt[h++];
     uint8_t cum = pkt[h++];
+    peerGotLast = cum & 0x80;
     if (cum & 0x80)
         st.dbgAckBits++;
     streams.onLastPacketAck(cum & 0x80);

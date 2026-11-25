@@ -36,10 +36,14 @@ uint8_t MlinkInjectedLossPct();
 // frame mode: TX pads a SYNC to this length (and plans the next frame with the default grant)
 uint8_t MlinkSyncPadLen();
 // RX: PFD slack for a received uplink of rxLen bytes (tock lands just before the next uplink)
-int32_t MlinkPfdSlackUs(uint8_t rxLen);
+int32_t MlinkPfdSlackUs(uint8_t rxLen, bool plain);
 // RX: at the tick, after sending the downlink: grant + tick offset (us after the tock) of the next frame
 uint32_t MlinkRxNextTickOffsetUs();
-uint32_t MlinkToaUs(uint8_t len);
+uint32_t MlinkToaUs(uint8_t len, bool plain = false);
+// per-packet CR: radio CR code for the packet just built (0 = the rate's configured CR); set Radio.TxCr to it
+uint8_t MlinkPktCr();
+struct MlinkPcrStats { uint32_t txPlain, txLi, rxPlain, rxLi, toLi; uint16_t lossPm; bool li; uint32_t holdMs, rxBytes; };
+MlinkPcrStats MlinkPcrStatsGet();
 uint8_t MlinkMaxLen();
 
 // CRC16 over len-2 bytes, seeded from the UID so other links' packets are rejected

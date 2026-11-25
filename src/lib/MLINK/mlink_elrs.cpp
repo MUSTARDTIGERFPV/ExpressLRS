@@ -33,20 +33,62 @@ static portMUX_TYPE mlinkMux = portMUX_INITIALIZER_UNLOCKED;
 #define MLINK_DL_LATENCY_US 800 // RX tick -> downlink on air (build, SPI write of up to 128 B, TX startup)
 #define MLINK_MAX_RATES 8
 
+// ---------------- per-packet coding rate ----------------
+// On a rate configured with a long-interleaver CR both radios always receive in that mode: an SX1280 set to LI 4/8
+// decodes an explicit-header plain-CR packet too (not the other way round, bench 2026-11-25). Each sender then picks
+// per packet: plain MLINK_PCR_CR (more payload per airtime) while its packets get through, LI when they don't. Plain
+// packets carry a flag (uplink byte 0 bit 7, downlink byte 0 bit 6) so the receiver knows their time on air.
+// All grants/slots stay in configured-CR (LI) lengths; a plain packet just fits more bytes in the same airtime.
+#ifndef MLINK_PCR
+#define MLINK_PCR 2 // 0 = configured CR only, 1 = always plain (bench), 2 = adaptive
+#endif
+#ifndef MLINK_PCR_CR
+#define MLINK_PCR_CR 2 // plain CR: 1..4 = 4/5..4/8 (also the SX1280 CR code)
+#endif
+#ifndef MLINK_PCR_LI_PM
+#define MLINK_PCR_LI_PM 100 // go LI when our packets' loss (per mille, EWMA 1/8) rises above this
+#endif
+#ifndef MLINK_PCR_HOLD_MS
+#define MLINK_PCR_HOLD_MS 1000 // stay LI at least this long; doubles (to 32x) each time plain fails again quickly
+#endif
+
 struct MlinkRateTab
 {
     bool valid;
+    bool li;              // configured CR is a long-interleaver one: per-packet CR allowed
     uint8_t rateIdx, maxLen;
     uint8_t sf, preamble; // modulation, kept for bench timing
+    uint8_t cr;           // configured CR 1..4 (LI: depth index, 4 = 4/8)
+    uint8_t preQ;         // preamble + fixed symbols, in quarter symbols
+    uint32_t tsNs;        // symbol time
     uint32_t guardUs;     // end-of-frame guard: at least 4 symbols (the LI ToA formula runs ~1.3 symbols short at SF8)
     uint32_t bwHz;
     uint32_t frameUs;
-    uint32_t toa[256];     // us; uint16 wrapped at 65.5 ms (SF7/406k 128 B = 77.6 ms looked like 12 ms)
     uint8_t upMaxFor[256]; // by grant
     uint8_t grantFor[256]; // by uplink length: largest grant that still lets this uplink through
+    uint8_t plainFit[256]; // by configured-CR length: longest plain packet with no more airtime
+    uint8_t liEq[256];     // by plain length: shortest configured-CR length with at least its airtime
     uint8_t gDef, upCap, upShareCap;
     uint16_t segGround, segAir;
 };
+
+// time on air (us), integer (ISR): same formula as mlinkToaUs (explicit header, LoRa CRC off), to within 1 us
+static uint32_t ICACHE_RAM_ATTR toaUs(const MlinkRateTab *t, uint16_t pl, bool plain)
+{
+    const int32_t sf = t->sf;
+    int32_t nsym;
+    if (t->li && !plain)
+    {
+        const int32_t d = t->cr == 4 ? 8 : t->cr == 2 ? 6 : 5;
+        nsym = (int32_t)mlinkCeilDiv(8 * pl * d + (sf >= 7 ? 64 : 0) + 20 * d, 4 * sf);
+    }
+    else
+    {
+        const int32_t cr = plain ? MLINK_PCR_CR : t->cr;
+        nsym = 8 + (int32_t)mlinkCeilDiv(8 * pl - 4 * sf + 20 + (sf >= 7 ? 8 : 0), 4 * sf) * (cr + 4);
+    }
+    return (uint32_t)(((uint64_t)(t->preQ + 4 * nsym) * t->tsNs + 2000) / 4000);
+}
 static MlinkRateTab tabs[MLINK_MAX_RATES];
 static MlinkRateTab *cur = &tabs[0];
 static const uint8_t upMinLen = 11 + 4 + 2; // ground header + CRC
@@ -59,6 +101,50 @@ static bool epIsGround = false;
 static volatile int16_t swRate = -1;  // pending target rate index
 static volatile uint8_t swNonce = 0;  // switch takes effect for the frame with (nonce & 0xFF) == swNonce
 static volatile uint32_t swSched = 0, swIgnored = 0, swApplied = 0;
+// per-packet CR policy (this end's packets): loss EWMA from the peer's "got your last" bit
+static uint16_t pcrLossPm = 0;
+static bool pcrLi = false;          // sending in the configured (LI) CR
+static uint32_t pcrLiUntil = 0, pcrPlainSince = 0, pcrHoldMs = MLINK_PCR_HOLD_MS;
+static bool pcrLastPlain = false;   // the packet just built
+static volatile uint32_t pcrTxPlain = 0, pcrTxLi = 0, pcrRxPlain = 0, pcrRxLi = 0, pcrToLi = 0, pcrRxBytes = 0;
+
+static bool ICACHE_RAM_ATTR pcrPlainNext()
+{
+#if MLINK_PCR == 0
+    return false;
+#elif MLINK_PCR == 1
+    return cur->li;
+#else
+    return cur->li && !pcrLi;
+#endif
+}
+
+// a peer packet arrived carrying its "got your last packet" bit for our previous one
+static void ICACHE_RAM_ATTR pcrFeedback(bool got, uint32_t nowMs)
+{
+    const int32_t target = got ? 0 : 1000;
+    pcrLossPm = (uint16_t)((int32_t)pcrLossPm + (target - (int32_t)pcrLossPm) / 8);
+    if (!pcrLi && pcrLossPm > MLINK_PCR_LI_PM)
+    {
+        // plain failed again soon after we left LI: the interference is still there, stay LI longer next time
+        if (nowMs - pcrPlainSince < 2 * pcrHoldMs)
+            pcrHoldMs = pcrHoldMs < 32u * MLINK_PCR_HOLD_MS ? pcrHoldMs * 2 : pcrHoldMs;
+        else
+            pcrHoldMs = MLINK_PCR_HOLD_MS;
+        pcrLi = true;
+        pcrLiUntil = nowMs + pcrHoldMs;
+        pcrToLi++;
+    }
+    else if (pcrLi && (int32_t)(nowMs - pcrLiUntil) >= 0 && pcrLossPm < MLINK_PCR_LI_PM / 2)
+    {
+        pcrLi = false;
+        pcrLossPm = 0;
+        pcrPlainSince = nowMs;
+    }
+}
+
+MlinkPcrStats MlinkPcrStatsGet() { return MlinkPcrStats{pcrTxPlain, pcrTxLi, pcrRxPlain, pcrRxLi, pcrToLi, pcrLossPm, pcrLi, pcrHoldMs, pcrRxBytes}; }
+uint8_t ICACHE_RAM_ATTR MlinkPktCr() { return pcrLastPlain ? MLINK_PCR_CR : 0; }
 
 void MlinkInit(bool isGround)
 {
@@ -88,29 +174,48 @@ void MlinkPrepareRate(uint8_t rateIdx, uint8_t sf, uint8_t crLi, uint8_t preambl
             if (!x.valid) { t = &x; break; }
     if (!t)
         return;
-    MlinkLora air{MlinkChip::SX128x, sf, bwHz, 1, false, preamble, true, false};
     // SX1280 CR codes: 0x01..0x04 = 4/5..4/8, 0x05/0x06/0x07 = LI 4/5, 4/6, 4/8
-    air.longInterleave = crLi >= 0x05;
-    air.cr = crLi == 0x07 ? 4 : crLi == 0x06 ? 2 : crLi == 0x05 ? 1 : crLi;
+    t->li = crLi >= 0x05;
+    t->cr = crLi == 0x07 ? 4 : crLi == 0x06 ? 2 : crLi == 0x05 ? 1 : crLi;
     t->rateIdx = rateIdx;
     t->maxLen = len;
     t->sf = sf;
     t->preamble = preamble;
+    t->preQ = (uint8_t)(4 * preamble + (sf <= 6 ? 25 : 17)); // SX128x: +6.25 symbols at SF5/6, +4.25 above
+    t->tsNs = (uint32_t)((((uint64_t)1 << sf) * 1000000000ull + bwHz / 2) / bwHz);
     t->bwHz = bwHz;
     t->frameUs = frame;
     {
         const uint32_t ts = (uint32_t)(((uint64_t)1 << sf) * 1000000ull / bwHz);
         t->guardUs = 4 * ts > MLINK_GUARD_US ? 4 * ts : MLINK_GUARD_US;
     }
+    // task context only: ISRs use the byte tables below and toaUs()
+    uint32_t toa[256], tp[256]; // configured CR, plain CR
     for (uint16_t l = 0; l < 256; l++)
-        t->toa[l] = mlinkToaUs(air, l);
+    {
+        toa[l] = toaUs(t, l, false);
+        tp[l] = toaUs(t, l, true);
+    }
+    // both monotonic in length: two pointers
+    for (uint16_t L = 0, P = 0; L < 256; L++)
+    {
+        while (P < len && tp[P + 1] <= toa[L])
+            P++;
+        t->plainFit[L] = t->li ? (uint8_t)P : (uint8_t)(L < len ? L : len);
+    }
+    for (uint16_t L = 0, Q = 1; L < 256; L++)
+    {
+        while (Q < len && toa[Q] < tp[L])
+            Q++;
+        t->liEq[L] = t->li ? (uint8_t)Q : (uint8_t)(L < len ? L : len);
+    }
     const uint8_t gMin = (uint8_t)(5 + 4 + 2 + 3); // air header + CRC + a little body
     for (uint16_t G = 0; G <= len; G++)
     {
-        int32_t dlStart = (int32_t)frame - (int32_t)t->guardUs - (int32_t)t->toa[G];
+        int32_t dlStart = (int32_t)frame - (int32_t)t->guardUs - (int32_t)toa[G];
         uint8_t best = 0;
         for (uint16_t L = 1; L <= len; L++)
-            if ((int32_t)t->toa[L] + MLINK_TURN_US <= dlStart)
+            if ((int32_t)toa[L] + MLINK_TURN_US <= dlStart)
                 best = (uint8_t)L;
         t->upMaxFor[G] = best;
     }
@@ -128,7 +233,7 @@ void MlinkPrepareRate(uint8_t rateIdx, uint8_t sf, uint8_t crLi, uint8_t preambl
     // when both ends are busy the uplink gets at most half of the frame's airtime
     t->upShareCap = upMinLen;
     for (uint16_t L = upMinLen; L <= t->upCap; L++)
-        if (t->toa[L] <= (frame - t->guardUs - MLINK_TURN_US) / 2)
+        if (toa[L] <= (frame - t->guardUs - MLINK_TURN_US) / 2)
             t->upShareCap = (uint8_t)L;
     const uint8_t gBusy = t->grantFor[t->upShareCap];
     t->segGround = (uint16_t)(t->upShareCap - 11 - 4 - 2);
@@ -180,10 +285,10 @@ uint8_t MlinkSyncPadLen()
     return l < 14 ? 14 : l;
 }
 
-int32_t ICACHE_RAM_ATTR MlinkPfdSlackUs(uint8_t rxLen)
+int32_t ICACHE_RAM_ATTR MlinkPfdSlackUs(uint8_t rxLen, bool plain)
 {
     // tock = next uplink start - TOCK_LEAD; the uplink started ToA(len) before RX_DONE
-    return (int32_t)cur->frameUs - (int32_t)cur->toa[rxLen] - MLINK_TOCK_LEAD_US;
+    return (int32_t)cur->frameUs - (int32_t)toaUs(cur, rxLen, plain) - MLINK_TOCK_LEAD_US;
 }
 
 uint32_t ICACHE_RAM_ATTR MlinkRxNextTickOffsetUs()
@@ -194,12 +299,12 @@ uint32_t ICACHE_RAM_ATTR MlinkRxNextTickOffsetUs()
     if (rxGrantThis > cur->maxLen || rxGrantThis == 0)
         rxGrantThis = cur->gDef;
     // tick offset from the tock: tock is TOCK_LEAD before the uplink, the downlink goes on air DL_LATENCY after the tick
-    int32_t dlStart = (int32_t)cur->frameUs - (int32_t)cur->guardUs - (int32_t)cur->toa[rxGrantThis];
+    int32_t dlStart = (int32_t)cur->frameUs - (int32_t)cur->guardUs - (int32_t)toaUs(cur, rxGrantThis, false);
     int32_t off = dlStart + MLINK_TOCK_LEAD_US - MLINK_DL_LATENCY_US;
     return off > 1000 ? (uint32_t)off : 1000;
 }
 
-uint32_t ICACHE_RAM_ATTR MlinkToaUs(uint8_t len) { return cur->toa[len]; }
+uint32_t ICACHE_RAM_ATTR MlinkToaUs(uint8_t len, bool plain) { return toaUs(cur, len, plain); }
 uint8_t MlinkMaxLen() { return cur->maxLen; }
 uint32_t ICACHE_RAM_ATTR MlinkFrameUs() { return cur->frameUs; }
 
@@ -309,7 +414,7 @@ void MlinkBenchBurstArm(uint8_t len)
     // payload window on the air: after preamble + sync (+2 symbols margin), the burst must end before the packet ends
     const uint32_t tsUs = (uint32_t)(((uint64_t)1 << cur->sf) * 1000000ull / cur->bwHz);
     const uint32_t preUs = (cur->preamble + (cur->sf <= 6 ? 7 : 5) + 2) * tsUs;
-    const uint32_t toa = MlinkToaUs(len);
+    const uint32_t toa = MlinkToaUs(len, pcrLastPlain);
     if (toa <= preUs + burstUs + tsUs)
         return;
     const uint32_t span = toa - preUs - burstUs;
@@ -382,22 +487,41 @@ uint8_t ICACHE_RAM_ATTR MlinkBuildUplink(uint8_t *pkt, const uint8_t *rcBlock)
     // a pending control chunk (rate switch announcement) needs room too: without it an idle uplink is sized to its
     // bare header and the announcement never goes out
     const uint32_t own = mlinkEp->backlogBytes() + (mlinkEp->ctrlOutLen ? mlinkEp->ctrlOutLen + 2u : 0u), peer = mlinkEp->peerBacklog;
+    // per-packet CR: lengths below are in this packet's CR; grants stay in configured-CR lengths (airtime)
+    const bool plain = pcrPlainNext();
     uint32_t upNext = upMinLen;
     if (own)
     {
         uint32_t want = upMinLen + own + 3 * (own / 200 + 1);
         uint32_t cap = peer ? cur->upShareCap : cur->upCap;
+        if (plain)
+            cap = cur->plainFit[cap];
         upNext = want < cap ? want : cap;
         if (upNext < upMinLen)
             upNext = upMinLen;
     }
-    const uint8_t gNext = cur->grantFor[upNext];
+#if defined(MLINK_BENCH_PADUP)
+    upNext = plain ? cur->plainFit[cur->upCap] : cur->upCap; // bench: every uplink as long as the frame allows
+#endif
+    const uint8_t gNext = cur->grantFor[plain ? cur->liEq[upNext] : upNext];
     // this frame's uplink must fit the grant announced last frame
-    uint16_t len = mlinkEp->buildPacket(pkt, cur->upMaxFor[txCurGrant], millis(), gNext);
+    const uint16_t room = plain ? cur->plainFit[cur->upMaxFor[txCurGrant]] : cur->upMaxFor[txCurGrant];
+    uint16_t len = mlinkEp->buildPacket(pkt, room, millis(), gNext);
+    pcrLastPlain = plain;
+    if (plain)
+    {
+        pkt[0] |= 0x80; // OTA8 crcHigh bit: unused in MLINK packets (own CRC16)
+        pcrTxPlain++;
+    }
+    else
+    {
+        pkt[0] &= 0x7F;
+        pcrTxLi++;
+    }
 #if defined(MLINK_BENCH_PADUP)
     {
         // bench: every uplink as long as this frame allows (END chunk + zeros), so test packets are equal length
-        const uint16_t padTo = cur->upMaxFor[txCurGrant];
+        const uint16_t padTo = room;
         if (len < padTo)
         {
             memset(pkt + len - 2, 0, padTo - len + 2);
@@ -415,10 +539,17 @@ uint8_t ICACHE_RAM_ATTR MlinkBuildDownlink(uint8_t *pkt, const uint8_t *linkStat
 {
     if (!mlinkEp)
         return 0;
-    pkt[0] = PACKET_TYPE_LINKSTATS | 0x80; // marker bit: MLINK downlink
+    const bool plain = pcrPlainNext();
+    pcrLastPlain = plain;
+    pkt[0] = PACKET_TYPE_LINKSTATS | 0x80 | (plain ? 0x40 : 0); // marker bit: MLINK downlink; bit 6: plain CR
+    if (plain)
+        pcrTxPlain++;
+    else
+        pcrTxLi++;
     memcpy(pkt + 1, linkStats4, 4);
+    const uint8_t slot = rxGrantThis ? rxGrantThis : cur->maxLen;
     MLINK_LOCK();
-    uint16_t len = mlinkEp->buildPacket(pkt, rxGrantThis ? rxGrantThis : cur->maxLen, millis());
+    uint16_t len = mlinkEp->buildPacket(pkt, plain ? cur->plainFit[slot] : slot, millis());
     MLINK_UNLOCK();
     if (len == OTA8_PACKET_SIZE)
     {
@@ -434,8 +565,16 @@ void ICACHE_RAM_ATTR MlinkOnPacket(const uint8_t *pkt, uint8_t len)
 {
     if (!mlinkEp)
         return;
+    const uint32_t now = millis();
+    // plain-CR flag: uplink byte 0 bit 7, downlink byte 0 bit 6
+    pcrRxBytes += len;
+    if (pkt[0] & (mlinkEp->isGround() ? 0x40 : 0x80))
+        pcrRxPlain++;
+    else
+        pcrRxLi++;
     MLINK_LOCK();
-    mlinkEp->onPacket(pkt, len, millis());
+    mlinkEp->onPacket(pkt, len, now);
+    pcrFeedback(mlinkEp->peerGotLast, now);
     if (!mlinkEp->isGround())
     {
         rxAnnGrant = mlinkEp->lastGrant; // the grant for the next frame

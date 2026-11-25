@@ -62,6 +62,8 @@ private:
     uint8_t packet_mode;
     bool modeSupportsFei;
     uint8_t lastPreamble = 12;
+    uint8_t modSf = 0, modBw = 0, modCr = 0; // last LoRa modulation params (per-packet CR swaps cr for one TX)
+    bool txCrSwapped = false;
     uint8_t pwrCurrent;
     uint8_t pwrPending;
     SX1280_RadioOperatingModes_t fallBackMode;

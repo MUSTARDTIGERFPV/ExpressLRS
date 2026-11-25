@@ -383,6 +383,7 @@ public:
     uint32_t relBacklog() const { return relTx.backlog(); }
     uint32_t peerBacklog = 0; // from the last downlink header (ground only)
     uint8_t lastGrant = 0;    // grant from the last uplink (air only)
+    bool peerGotLast = false; // the last received packet said the peer got our previous one
     uint8_t extHdr;           // caller-owned leading bytes of OUR packets: ground 11 (OTA8 RC block), air 5 (type + OTA_LinkStats)
     uint8_t peerExtHdr;       // ... and of the packets we receive
     uint16_t headerLen() const { return (uint16_t)(extHdr + 4); }
