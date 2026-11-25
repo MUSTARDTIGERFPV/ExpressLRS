@@ -420,7 +420,7 @@ void MlinkStreams::put(uint32_t key, const uint8_t *rec, uint16_t len, uint32_t 
             if (!oldIdle || x.t < oldIdle->t)
                 oldIdle = &x;
         }
-        else if (!oldPend || x.t < oldPend->t)
+        else if (!oldPend || x.since < oldPend->since)
             oldPend = &x;
     }
     st.strIn++;
@@ -439,6 +439,8 @@ void MlinkStreams::put(uint32_t key, const uint8_t *rec, uint16_t len, uint32_t 
         slot->baseVer = -1;
         slot->sentFlag = false;
     }
+    if (!slot->used || !slot->pending)
+        slot->since = now; // a superseded copy keeps its place in the queue (else fast streams starve)
     slot->used = true;
     slot->pending = true;
     slot->key = key;
@@ -511,7 +513,7 @@ uint16_t MlinkStreams::fill(uint8_t *out, uint16_t max, uint32_t now, MlinkStats
         for (int i = 0; i < MLINK_STREAM_SLOTS; i++)
         {
             Ent &x = e[i];
-            if (!x.used || !x.pending || (best >= 0 && x.t >= e[best].t))
+            if (!x.used || !x.pending || (best >= 0 && x.since >= e[best].since))
                 continue;
             if (w + encode(x, i, nullptr, 0, st, false) <= max)
                 best = i;
@@ -684,18 +686,33 @@ uint16_t MlinkEndpoint::buildPacket(uint8_t *pkt, uint16_t maxLen, uint32_t now,
         w += relTx.fill(b, body, stamp, st, true);
     relTx.maxSeg = pol.segMax ? (pol.segMax > 4 ? pol.segMax - 2 : 2) : 250;
     bool relWaiting = relTx.backlog() > 0, strWaiting = streams.pendingBytes() > 0;
+    uint16_t wRel = w, wStr = 0;
     if (relWaiting && strWaiting)
     {
-        uint16_t relCap = (uint16_t)((uint32_t)body * pol.relSharePct / 100);
-        if (relCap > w)
-            w += relTx.fill(b + w, relCap - w, stamp, st);
-        w += streams.fill(b + w, body - w, now, st);
-        w += relTx.fill(b + w, body - w, stamp, st);
+        // Share the link over time, not inside each packet: whichever class is behind its long-run share goes
+        // first and may use the whole body. (A per-packet cap left stream chunks no room once records were bigger
+        // than the leftover, starving telemetry for the whole of a param download.)
+        const bool relFirst = (uint64_t)shareRel * 100 < (uint64_t)(shareRel + shareStr) * pol.relSharePct;
+        if (relFirst)
+        {
+            uint16_t r = relTx.fill(b + w, body - w, stamp, st); w += r; wRel += r;
+            uint16_t s = streams.fill(b + w, body - w, now, st); w += s; wStr += s;
+        }
+        else
+        {
+            uint16_t s = streams.fill(b + w, body - w, now, st); w += s; wStr += s;
+            uint16_t r = relTx.fill(b + w, body - w, stamp, st); w += r; wRel += r;
+        }
     }
     else
     {
-        w += relTx.fill(b + w, body - w, stamp, st);
-        w += streams.fill(b + w, body - w, now, st);
+        uint16_t r = relTx.fill(b + w, body - w, stamp, st); w += r; wRel += r;
+        uint16_t s = streams.fill(b + w, body - w, now, st); w += s; wStr += s;
+    }
+    if (relWaiting && strWaiting)
+    {
+        shareRel = shareRel - (shareRel >> 4) + wRel * 16u;
+        shareStr = shareStr - (shareStr >> 4) + wStr * 16u;
     }
     st.pktTx++;
     return h + w + 2; // + CRC16
