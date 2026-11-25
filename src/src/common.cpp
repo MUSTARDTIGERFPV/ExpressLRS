@@ -38,7 +38,14 @@ expresslrs_mod_settings_s ExpressLRS_AirRateConfig[RATE_MAX] = {
     {6, RadioBandMod::Combined::LORA_2G4, RATE_LORA_2G4_250HZ,      SX1280_LORA_BW_0800,         SX1280_LORA_SF6,  SX1280_LORA_CR_LI_4_8, 14, TLM_RATIO_1_64,  4,  4000, OTA4_PACKET_SIZE, 1},
     {7, RadioBandMod::Combined::LORA_2G4, RATE_LORA_2G4_150HZ,      SX1280_LORA_BW_0800,         SX1280_LORA_SF7,  SX1280_LORA_CR_LI_4_8, 12, TLM_RATIO_1_32,  4,  6666, OTA4_PACKET_SIZE, 1},
     {8, RadioBandMod::Combined::LORA_2G4, RATE_LORA_2G4_100HZ_8CH,  SX1280_LORA_BW_0800,         SX1280_LORA_SF7,  SX1280_LORA_CR_LI_4_8, 12, TLM_RATIO_1_32,  4, 10000, OTA8_PACKET_SIZE, 1},
-    {9, RadioBandMod::Combined::LORA_2G4, RATE_LORA_2G4_50HZ,       SX1280_LORA_BW_0800,         SX1280_LORA_SF8,  SX1280_LORA_CR_LI_4_8, 12, TLM_RATIO_1_16,  2, 20000, OTA4_PACKET_SIZE, 1}};
+    {9, RadioBandMod::Combined::LORA_2G4, RATE_LORA_2G4_50HZ,       SX1280_LORA_BW_0800,         SX1280_LORA_SF8,  SX1280_LORA_CR_LI_4_8, 12, TLM_RATIO_1_16,  2, 20000, OTA4_PACKET_SIZE, 1}
+#if defined(MLINK)
+    // MLINK: PayloadLength is the max explicit-header length; TLM ratio is forced 1:2 in MAVLink mode
+   ,{10, RadioBandMod::Combined::LORA_2G4, RATE_MLINK_2G4_SF6,     SX1280_LORA_BW_0800,         SX1280_LORA_SF6,  SX1280_LORA_CR_4_5,    12, TLM_RATIO_1_2,   4, 12000, 66, 1}
+   ,{11, RadioBandMod::Combined::LORA_2G4, RATE_MLINK_2G4_SF7,     SX1280_LORA_BW_0800,         SX1280_LORA_SF7,  SX1280_LORA_CR_LI_4_5, 12, TLM_RATIO_1_2,   2, 20000, 66, 1}
+   ,{12, RadioBandMod::Combined::LORA_2G4, RATE_MLINK_2G4_SF7_LI8, SX1280_LORA_BW_0800,         SX1280_LORA_SF7,  SX1280_LORA_CR_LI_4_8, 12, TLM_RATIO_1_2,   2, 30000, 66, 1}
+#endif
+};
 
 expresslrs_rf_pref_params_s ExpressLRS_AirRateRFperf[RATE_MAX] = {
     {0, -104,   389, 2500, 2500,  3, 5000, DYNPOWER_SNR_THRESH_NONE, DYNPOWER_SNR_THRESH_NONE},
@@ -50,7 +57,13 @@ expresslrs_rf_pref_params_s ExpressLRS_AirRateRFperf[RATE_MAX] = {
     {6, -108,  3300, 3000, 2500,  6, 5000, SNR_SCALE( 3), SNR_SCALE(9.5)},
     {7, -112,  5871, 3500, 2500, 10, 5000, SNR_SCALE( 0), SNR_SCALE(8.5)},
     {8, -112,  7605, 3500, 2500, 11, 5000, SNR_SCALE( 0), SNR_SCALE(8.5)},
-    {9, -115, 10798, 4000, 2500,  0, 5000, SNR_SCALE(-1), SNR_SCALE(6.5)}};
+    {9, -115, 10798, 4000, 2500,  0, 5000, SNR_SCALE(-1), SNR_SCALE(6.5)}
+#if defined(MLINK)
+   ,{10, -108, 10500, 3000, 2500,  6, 5000, SNR_SCALE( 3), SNR_SCALE(9.5)}
+   ,{11, -112, 18470, 3500, 2500, 10, 5000, SNR_SCALE( 0), SNR_SCALE(8.5)}
+   ,{12, -113, 27600, 4000, 2500, 10, 5000, SNR_SCALE(-1), SNR_SCALE(7.5)}
+#endif
+};
 #endif
 
 #if defined(RADIO_LR1121)

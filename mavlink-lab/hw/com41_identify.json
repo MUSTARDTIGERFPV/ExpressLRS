@@ -1,0 +1,95 @@
+{
+  "port": "COM41",
+  "chip": "ESP32-PICO-D4 (revision 1)",
+  "mac": "64:b7:08:8b:ec:b4",
+  "flash_size": "4MB",
+  "bytes_read": 40960,
+  "repo": "C:\\Users\\User\\Documents\\PlatformIO\\Projects\\ExpressLRS-mavlink5",
+  "overrides": null,
+  "images": [
+    {
+      "partition": "app0",
+      "offset": 65536,
+      "active": true,
+      "trailer": {
+        "trailer_offset": 1689056,
+        "product_name": "PoC SuperP as TX a",
+        "device_name": "POC TX a",
+        "options": {
+          "uid": [
+            45,
+            81,
+            40,
+            255,
+            135,
+            82
+          ],
+          "flash-discriminator": 3550174610
+        },
+        "layout": {
+          "serial_rx": 13,
+          "serial_tx": 15,
+          "radio_miso": 35,
+          "radio_mosi": 32,
+          "radio_rst": 25,
+          "radio_sck": 33,
+          "radio_dcdc": true,
+          "radio_busy": 37,
+          "radio_dio1": 38,
+          "radio_nss": 26,
+          "radio_busy_2": 39,
+          "radio_dio1_2": 34,
+          "radio_nss_2": 27,
+          "power_txen": 14,
+          "power_txen_2": 12,
+          "power_min": 0,
+          "power_high": 3,
+          "power_max": 3,
+          "power_default": 0,
+          "power_control": 0,
+          "power_values": [
+            -10,
+            -6,
+            -3,
+            1
+          ],
+          "led_rgb": 21,
+          "led_rgb_isgrb": true,
+          "ledidx_rgb_status": [
+            0
+          ],
+          "ledidx_rgb_boot": [
+            0
+          ],
+          "debug_backpack_baud": 460800,
+          "debug_backpack_rx": 3,
+          "debug_backpack_tx": 1
+        },
+        "layout_raw": "{\"serial_rx\": 13, \"serial_tx\": 15, \"radio_miso\": 35, \"radio_mosi\": 32, \"radio_rst\": 25, \"radio_sck\": 33, \"radio_dcdc\": true, \"radio_busy\": 37, \"radio_dio1\": 38, \"radio_nss\": 26, \"radio_busy_2\": 39, \"radio_dio1_2\": 34, \"radio_nss_2\": 27, \"power_txen\": 14, \"power_txen_2\": 12, \"power_min\": 0, \"power_high\": 3, \"power_max\": 3, \"power_default\": 0, \"power_control\": 0, \"power_values\": [-10, -6, -3, 1], \"led_rgb\": 21, \"led_rgb_isgrb\": true, \"ledidx_rgb_status\": [0], \"ledidx_rgb_boot\": [0], \"debug_backpack_baud\": 460800, \"debug_backpack_rx\": 3, \"debug_backpack_tx\": 1}"
+      },
+      "targets": [],
+      "radio": {
+        "radio_count": 2,
+        "chip": null,
+        "chip_source": null,
+        "dual_band": false,
+        "power_min": 0,
+        "power_max": 3,
+        "power_default": 0,
+        "power_control": 0,
+        "power_values": [
+          -10,
+          -6,
+          -3,
+          1
+        ],
+        "power_values2": null,
+        "power_values_dual": null,
+        "power_high_unused": 3,
+        "lna_gain": null,
+        "dcdc": true,
+        "power_range": "10mW .. 100mW"
+      }
+    }
+  ]
+}

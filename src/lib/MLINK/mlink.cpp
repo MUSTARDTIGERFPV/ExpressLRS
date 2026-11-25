@@ -1,0 +1,769 @@
+#include "mlink.h"
+#include "mlink_msgtable.h"
+
+// ---------------- helpers ----------------
+uint16_t MlinkMav::crc(const uint8_t *d, uint16_t n, uint16_t c)
+{
+    for (uint16_t i = 0; i < n; i++)
+    {
+        uint8_t t = d[i] ^ (uint8_t)(c & 0xFF);
+        t ^= (uint8_t)(t << 4);
+        c = (c >> 8) ^ ((uint16_t)t << 8) ^ ((uint16_t)t << 3) ^ (t >> 4);
+    }
+    return c;
+}
+
+bool MlinkMav::checkCrc(const uint8_t *f, uint16_t len, uint8_t crcExtra)
+{
+    // v2 unsigned: crc over bytes 1..9+plen, then crcExtra
+    uint8_t plen = f[1];
+    uint16_t c = crc(f + 1, 9 + plen);
+    c = crc(&crcExtra, 1, c);
+    return f[10 + plen] == (c & 0xFF) && f[11 + plen] == (c >> 8);
+}
+
+static int msgIndex(uint32_t msgid)
+{
+    int lo = 0, hi = MLINK_MSG_COUNT - 1;
+    while (lo <= hi)
+    {
+        int mid = (lo + hi) / 2;
+        if (MLINK_MSGS[mid].msgid == msgid)
+            return mid;
+        if (MLINK_MSGS[mid].msgid < msgid)
+            lo = mid + 1;
+        else
+            hi = mid - 1;
+    }
+    return -1;
+}
+
+static const uint8_t PAIRS[][2] = {{1, 1}, {255, 190}, {255, 0}, {1, 0}, {255, 1}, {1, 68}, {255, 68}, {1, 154}, {1, 100}};
+static const uint8_t NPAIRS = sizeof(PAIRS) / 2;
+
+static uint32_t fnv(uint32_t h, const uint8_t *d, uint16_t n)
+{
+    for (uint16_t i = 0; i < n; i++)
+        h = (h ^ d[i]) * 16777619u;
+    return h;
+}
+
+uint16_t mlinkEncodeRecord(const uint8_t *f, uint16_t len, uint8_t *rec, uint8_t &reliable, uint32_t &key, MlinkStats &st)
+{
+    int idx = -1;
+    if (f[0] == 0xFD && !(f[2] & 0x01))
+    {
+        uint32_t msgid = f[7] | (f[8] << 8) | ((uint32_t)f[9] << 16);
+        idx = msgIndex(msgid);
+        if (idx >= 0 && !MlinkMav::checkCrc(f, len, MLINK_MSGS[idx].crcExtra))
+        {
+            st.framesBad++;
+            return 0;
+        }
+    }
+    if (idx < 0)
+    {
+        // v1, signed or unknown id: carry the frame verbatim on the reliable channel
+        rec[0] = 0xFE;
+        rec[1] = len & 0xFF;
+        rec[2] = len >> 8;
+        memcpy(rec + 3, f, len);
+        reliable = 1;
+        key = 0;
+        st.rawFrames++;
+        return len + 3;
+    }
+    const MlinkMsgInfo &mi = MLINK_MSGS[idx];
+    uint8_t plen = f[1], sys = f[5], comp = f[6];
+    uint16_t p = 0;
+    if (idx < 0xFE)
+        rec[p++] = (uint8_t)idx;
+    else
+    {
+        rec[p++] = 0xFF;
+        rec[p++] = f[7];
+        rec[p++] = f[8];
+        rec[p++] = f[9];
+    }
+    uint8_t pc = 0xFF;
+    for (uint8_t i = 0; i < NPAIRS; i++)
+        if (PAIRS[i][0] == sys && PAIRS[i][1] == comp)
+            pc = i;
+    rec[p++] = pc;
+    if (pc == 0xFF)
+    {
+        rec[p++] = sys;
+        rec[p++] = comp;
+    }
+    rec[p++] = plen;
+    memcpy(rec + p, f + 10, plen);
+    p += plen;
+
+    reliable = mi.reliable;
+    uint32_t h = 2166136261u;
+    uint8_t hk[5] = {sys, comp, f[7], f[8], f[9]};
+    h = fnv(h, hk, 5);
+    if (mi.instOff != 0xFF)
+    {
+        uint8_t inst[16] = {0};
+        for (uint8_t i = 0; i < mi.instLen && i < 16; i++)
+            inst[i] = (mi.instOff + i < plen) ? f[10 + mi.instOff + i] : 0;
+        h = fnv(h, inst, mi.instLen);
+    }
+    key = h;
+    return p;
+}
+
+uint16_t mlinkRecordLen(const uint8_t *r, uint16_t avail)
+{
+    if (avail < 1)
+        return 0;
+    uint16_t p = 1;
+    if (r[0] == 0xFE)
+    {
+        if (avail < 3)
+            return 0;
+        uint16_t l = 3 + (r[1] | (r[2] << 8));
+        return avail >= l ? l : 0;
+    }
+    if (r[0] == 0xFF)
+        p += 3;
+    if (avail < p + 1)
+        return 0;
+    if (r[p++] == 0xFF)
+        p += 2;
+    if (avail < p + 1)
+        return 0;
+    uint16_t l = p + 1 + r[p];
+    return avail >= l ? l : 0;
+}
+
+uint8_t MlinkEgress::seqFor(uint8_t sys, uint8_t comp)
+{
+    uint16_t k = (sys << 8) | comp;
+    for (uint8_t i = 0; i < seqN; i++)
+        if (seqKey[i] == k)
+            return seqVal[i]++;
+    if (seqN < 16)
+    {
+        seqKey[seqN] = k;
+        seqVal[seqN] = 1;
+        seqN++;
+    }
+    return 0;
+}
+
+uint16_t MlinkEgress::decode(const uint8_t *r, uint16_t avail, uint8_t *f, uint16_t &flen)
+{
+    uint16_t rl = mlinkRecordLen(r, avail);
+    if (!rl)
+        return 0;
+    if (r[0] == 0xFE)
+    {
+        flen = rl - 3;
+        memcpy(f, r + 3, flen);
+        return rl;
+    }
+    uint16_t p = 0;
+    uint32_t msgid;
+    uint8_t crcExtra;
+    if (r[p] == 0xFF)
+    {
+        msgid = r[1] | (r[2] << 8) | ((uint32_t)r[3] << 16);
+        p = 4;
+        int idx = msgIndex(msgid);
+        crcExtra = idx >= 0 ? MLINK_MSGS[idx].crcExtra : 0;
+    }
+    else
+    {
+        msgid = MLINK_MSGS[r[p]].msgid;
+        crcExtra = MLINK_MSGS[r[p]].crcExtra;
+        p = 1;
+    }
+    uint8_t sys, comp;
+    uint8_t pc = r[p++];
+    if (pc == 0xFF)
+    {
+        sys = r[p++];
+        comp = r[p++];
+    }
+    else
+    {
+        sys = PAIRS[pc][0];
+        comp = PAIRS[pc][1];
+    }
+    uint8_t plen = r[p++];
+    f[0] = 0xFD;
+    f[1] = plen;
+    f[2] = 0;
+    f[3] = 0;
+    f[4] = seqFor(sys, comp);
+    f[5] = sys;
+    f[6] = comp;
+    f[7] = msgid & 0xFF;
+    f[8] = (msgid >> 8) & 0xFF;
+    f[9] = (msgid >> 16) & 0xFF;
+    memcpy(f + 10, r + p, plen);
+    uint16_t c = MlinkMav::crc(f + 1, 9 + plen);
+    c = MlinkMav::crc(&crcExtra, 1, c);
+    f[10 + plen] = c & 0xFF;
+    f[11 + plen] = c >> 8;
+    flen = 12 + plen;
+    return rl;
+}
+
+// ---------------- reliable sender ----------------
+uint32_t MlinkRelTx::backlog() const { return (uint32_t)q.size() + qLo.size() + inflightBytes; }
+
+bool MlinkRelTx::hasRetx() const
+{
+    for (const Seg &s : win)
+        if (s.used && s.retx)
+            return true;
+    return false;
+}
+
+uint16_t MlinkRelTx::fill(uint8_t *out, uint16_t max, uint32_t stamp, MlinkStats &st, bool retxOnly)
+{
+    uint16_t w = 0;
+    // retransmissions first, oldest seq first
+    for (uint8_t k = 0; k < MLINK_WINDOW; k++)
+    {
+        Seg &s = win[(uint8_t)(nextSeq + k) % MLINK_WINDOW];
+        if (!s.used || !s.retx || w + 2 + s.len > max)
+            continue;
+        out[w++] = (s.bulk ? MLINK_CHUNK_SEG_LO : MLINK_CHUNK_SEG) | s.seq;
+        out[w++] = s.len;
+        memcpy(out + w, s.data, s.len);
+        w += s.len;
+        s.retx = false;
+        s.stamp = stamp;
+        st.segRetx++;
+    }
+    if (retxOnly)
+        return w;
+    while ((q.size() || qLo.size()) && w + 3 <= max)
+    {
+        Seg &s = win[nextSeq % MLINK_WINDOW];
+        if (s.used)
+            break; // window full
+        const bool bulk = q.size() == 0; // priority lane first
+        uint16_t n = bulk ? qLo.size() : q.size();
+        if (n > maxSeg)
+            n = maxSeg;
+        if (n > max - w - 2)
+            n = max - w - 2;
+        s.used = true;
+        s.retx = false;
+        s.bulk = bulk;
+        s.seq = nextSeq;
+        s.len = (uint8_t)n;
+        s.stamp = stamp;
+        if (bulk) { qLo.peek(s.data, n); qLo.drop(n); }
+        else { q.peek(s.data, n); q.drop(n); }
+        inflightBytes += n;
+        nextSeq = (nextSeq + 1) % MLINK_SEQ_MOD;
+        out[w++] = (bulk ? MLINK_CHUNK_SEG_LO : MLINK_CHUNK_SEG) | s.seq;
+        out[w++] = s.len;
+        memcpy(out + w, s.data, n);
+        w += n;
+        st.segSent++;
+    }
+    return w;
+}
+
+void MlinkRelTx::onAck(uint8_t cum, uint16_t bitmap, uint32_t covered)
+{
+    for (Seg &s : win)
+    {
+        if (!s.used)
+            continue;
+        uint8_t behind = (uint8_t)(cum - s.seq) % MLINK_SEQ_MOD;
+        uint8_t ahead = (uint8_t)(s.seq - cum) % MLINK_SEQ_MOD;
+        bool acked = (behind >= 1 && behind <= MLINK_WINDOW) || (ahead >= 1 && ahead <= 16 && (bitmap >> (ahead - 1)) & 1);
+        if (acked)
+        {
+            s.used = false;
+            inflightBytes -= s.len;
+        }
+        else if (ahead <= 16 && s.stamp <= covered)
+            s.retx = true; // the peer had the chance to see it and did not
+    }
+}
+
+// ---------------- reliable receiver ----------------
+void MlinkRelRx::onSegment(uint8_t seq, bool bulk, const uint8_t *d, uint8_t len, MlinkStats &st)
+{
+    uint8_t ahead = (uint8_t)(seq - next) % MLINK_SEQ_MOD;
+    if (ahead >= MLINK_WINDOW)
+    {
+        st.segDupRx++;
+        return;
+    }
+    Slot &s = ro[seq % MLINK_WINDOW];
+    if (s.have)
+    {
+        st.segDupRx++;
+        return;
+    }
+    s.have = true;
+    s.bulk = bulk;
+    s.len = len;
+    memcpy(s.data, d, len);
+    while (ro[next % MLINK_WINDOW].have)
+    {
+        Slot &h = ro[next % MLINK_WINDOW];
+        if (!(h.bulk ? outLo : out).push(h.data, h.len))
+            break; // consumer slow, keep it (still acked as received)
+        st.relBytesOut += h.len;
+        h.have = false;
+        next = (next + 1) % MLINK_SEQ_MOD;
+    }
+}
+
+void MlinkRelRx::ack(uint8_t &cum, uint16_t &bitmap) const
+{
+    uint8_t c = next;
+    while (ro[c % MLINK_WINDOW].have && (uint8_t)(c - next) % MLINK_SEQ_MOD < MLINK_WINDOW)
+        c = (c + 1) % MLINK_SEQ_MOD;
+    bitmap = 0;
+    for (uint8_t i = 0; i < 16; i++)
+    {
+        uint8_t sq = (c + 1 + i) % MLINK_SEQ_MOD;
+        uint8_t ahead = (uint8_t)(sq - next) % MLINK_SEQ_MOD;
+        if (ahead < MLINK_WINDOW && ro[sq % MLINK_WINDOW].have)
+            bitmap |= 1u << i;
+    }
+    cum = c;
+}
+
+// ---------------- streams ----------------
+uint16_t mlinkRecordHdrLen(const uint8_t *r)
+{
+    uint16_t p = (r[0] == 0xFF) ? 4 : 1;
+    p += (r[p] == 0xFF) ? 3 : 1;
+    return p + 1; // + len byte
+}
+
+// zero-run-length code: nonzero bytes literal, 0x00 followed by a run count (1..255)
+static uint16_t zrleEncode(const uint8_t *in, uint16_t n, uint8_t *out, uint16_t room)
+{
+    uint16_t w = 0;
+    for (uint16_t i = 0; i < n;)
+    {
+        if (in[i])
+        {
+            if (w + 1 > room)
+                return 0xFFFF;
+            out[w++] = in[i++];
+            continue;
+        }
+        uint16_t j = i;
+        while (j < n && in[j] == 0 && j - i < 255)
+            j++;
+        if (w + 2 > room)
+            return 0xFFFF;
+        out[w++] = 0;
+        out[w++] = (uint8_t)(j - i);
+        i = j;
+    }
+    return w;
+}
+
+static bool zrleDecode(const uint8_t *in, uint16_t n, uint8_t *out, uint16_t outLen)
+{
+    uint16_t o = 0;
+    memset(out, 0, outLen);
+    for (uint16_t i = 0; i < n;)
+    {
+        if (in[i])
+        {
+            if (o >= outLen)
+                return false;
+            out[o++] = in[i++];
+        }
+        else
+        {
+            if (i + 1 >= n)
+                return false;
+            o += in[i + 1];
+            i += 2;
+            if (o > outLen)
+                return false;
+        }
+    }
+    return true;
+}
+
+void MlinkStreams::put(uint32_t key, const uint8_t *rec, uint16_t len, uint32_t now, MlinkStats &st)
+{
+    Ent *slot = nullptr, *freeE = nullptr, *oldIdle = nullptr, *oldPend = nullptr;
+    for (Ent &x : e)
+    {
+        if (x.used && x.key == key)
+        {
+            slot = &x;
+            break;
+        }
+        if (!x.used)
+        {
+            if (!freeE)
+                freeE = &x;
+        }
+        else if (!x.pending)
+        {
+            if (!oldIdle || x.t < oldIdle->t)
+                oldIdle = &x;
+        }
+        else if (!oldPend || x.t < oldPend->t)
+            oldPend = &x;
+    }
+    st.strIn++;
+    if (slot)
+    {
+        if (slot->pending)
+            st.strSuperseded++;
+    }
+    else
+    {
+        slot = freeE ? freeE : (oldIdle ? oldIdle : oldPend);
+        if (slot == oldPend && slot)
+            st.strEvicted++;
+        // new key in this slot: the receiver's versions belong to the old key
+        slot->ver = 0;
+        slot->baseVer = -1;
+        slot->sentFlag = false;
+    }
+    slot->used = true;
+    slot->pending = true;
+    slot->key = key;
+    slot->t = now; // age = time the newest copy waited before going on air
+    slot->len = (uint8_t)len;
+    memcpy(slot->rec, rec, len);
+}
+
+// size (and, with commit, bytes) of the chunk for this entry: delta when it is smaller and the base is safe to use
+uint16_t MlinkStreams::encode(Ent &x, uint8_t slot, uint8_t *out, uint16_t room, MlinkStats &st, bool commit)
+{
+    const uint16_t hl = mlinkRecordHdrLen(x.rec);
+    const uint8_t pl = x.rec[hl - 1];
+    const uint8_t *pay = x.rec + hl;
+    const uint8_t ver = (x.ver + 1) & 15;
+    const uint8_t back = (uint8_t)((ver - x.baseVer) & 15);
+    uint8_t tmp[MLINK_DELTA_MAXPL * 2 + 4];
+    uint16_t dsz = 0xFFFF;
+    if (deltaEnabled && x.baseVer >= 0 && pl <= MLINK_DELTA_MAXPL && back >= 1 && back < MLINK_DELTA_VERS)
+    {
+        uint8_t xr[MLINK_DELTA_MAXPL];
+        for (uint8_t i = 0; i < pl; i++)
+            xr[i] = pay[i] ^ (i < x.baseLen ? x.base[i] : 0);
+        uint8_t n = pl;
+        while (n && xr[n - 1] == 0)
+            n--; // trailing zeros are implied
+        uint16_t z = zrleEncode(xr, n, tmp + 2, sizeof(tmp) - 2);
+        if (z != 0xFFFF && z <= 255)
+        {
+            tmp[0] = (uint8_t)z;
+            tmp[1] = pl;
+            dsz = 2 + z;
+        }
+    }
+    const bool useDelta = dsz < x.len;
+    const uint16_t sz = 2 + (useDelta ? dsz : x.len);
+    if (!commit || sz > room)
+        return sz;
+    out[0] = MLINK_CHUNK_STREAM | slot;
+    out[1] = (uint8_t)((useDelta ? 0x80 : 0) | ((back & 7) << 4) | ver);
+    if (useDelta)
+        memcpy(out + 2, tmp, dsz);
+    else
+        memcpy(out + 2, x.rec, x.len);
+    x.ver = ver;
+    x.sentVer = ver;
+    x.sentLen = pl <= MLINK_DELTA_MAXPL ? pl : 0;
+    x.sentFlag = pl <= MLINK_DELTA_MAXPL;
+    if (x.sentFlag)
+        memcpy(x.sent, pay, pl);
+    if (useDelta)
+        st.strDelta++;
+    else
+    {
+        st.strFull++;
+        x.baseVer = -1; // the receiver restarts this slot's history on a full copy: old bases are gone
+    }
+    st.strBytes += sz;
+    st.strRawBytes += 1 + x.len;
+    return sz;
+}
+
+uint16_t MlinkStreams::fill(uint8_t *out, uint16_t max, uint32_t now, MlinkStats &st)
+{
+    uint16_t w = 0;
+    for (;;)
+    {
+        // oldest pending entry whose chunk still fits
+        int best = -1;
+        for (int i = 0; i < MLINK_STREAM_SLOTS; i++)
+        {
+            Ent &x = e[i];
+            if (!x.used || !x.pending || (best >= 0 && x.t >= e[best].t))
+                continue;
+            if (w + encode(x, i, nullptr, 0, st, false) <= max)
+                best = i;
+        }
+        if (best < 0)
+            return w;
+        Ent &b = e[best];
+        w += encode(b, best, out + w, max - w, st, true);
+        b.pending = false;
+        st.strSent++;
+        st.strAgeSumMs += now - b.t;
+    }
+}
+
+void MlinkStreams::onLastPacketAck(bool got)
+{
+    for (Ent &x : e)
+    {
+        if (!x.used || !x.sentFlag)
+            continue;
+        if (got)
+        {
+            x.baseVer = x.sentVer;
+            x.baseLen = x.sentLen;
+            memcpy(x.base, x.sent, x.sentLen);
+        }
+        x.sentFlag = false;
+    }
+}
+
+uint16_t MlinkStreams::pendingBytes() const
+{
+    uint16_t n = 0;
+    for (const Ent &x : e)
+        if (x.used && x.pending)
+            n += 2 + x.len;
+    return n;
+}
+
+uint16_t MlinkStreamRx::onChunk(const uint8_t *c, uint16_t avail, uint8_t *recOut, uint16_t &recLen, MlinkStats &st)
+{
+    recLen = 0;
+    if (avail < 3)
+        return 0;
+    const uint8_t slot = c[0] & 0x3F;
+    const uint8_t V = c[1];
+    const bool isDelta = V & 0x80;
+    const uint8_t ver = V & 15, back = (V >> 4) & 7;
+    if (slot >= MLINK_STREAM_SLOTS)
+        return 0;
+    Ver *ring = v[slot];
+    if (!isDelta)
+    {
+        uint16_t rl = mlinkRecordLen(c + 2, avail - 2);
+        if (!rl)
+            return 0;
+        memcpy(recOut, c + 2, rl);
+        recLen = rl;
+        // a full copy restarts the slot's history
+        for (uint8_t i = 0; i < MLINK_DELTA_VERS; i++)
+            ring[i].valid = false;
+        const uint16_t hl = mlinkRecordHdrLen(c + 2);
+        const uint8_t pl = c[2 + hl - 1];
+        if (pl <= MLINK_DELTA_MAXPL && hl <= sizeof(ring[0].hdr))
+        {
+            Ver &n = ring[0];
+            n.valid = true;
+            n.ver = ver;
+            n.hl = hl;
+            n.len = pl;
+            memcpy(n.hdr, c + 2, hl);
+            memcpy(n.data, c + 2 + hl, pl);
+            nextIns[slot] = 1;
+        }
+        return 2 + rl;
+    }
+    const uint8_t dlen = c[2];
+    if (avail < 4 + dlen)
+        return 0;
+    const uint8_t pl = c[3];
+    const uint8_t baseVer = (ver - back) & 15;
+    Ver *base = nullptr;
+    for (uint8_t i = 0; i < MLINK_DELTA_VERS; i++)
+        if (ring[i].valid && ring[i].ver == baseVer)
+            base = &ring[i];
+    if (!base || pl > MLINK_DELTA_MAXPL)
+    {
+        st.deltaMiss++;
+        return 4 + dlen;
+    }
+    uint8_t xr[MLINK_DELTA_MAXPL];
+    if (!zrleDecode(c + 4, dlen, xr, pl))
+    {
+        st.deltaMiss++;
+        return 4 + dlen;
+    }
+    Ver nv;
+    nv.valid = true;
+    nv.ver = ver;
+    nv.hl = base->hl;
+    nv.len = pl;
+    memcpy(nv.hdr, base->hdr, base->hl);
+    nv.hdr[nv.hl - 1] = pl;
+    for (uint8_t i = 0; i < pl; i++)
+        nv.data[i] = xr[i] ^ (i < base->len ? base->data[i] : 0);
+    memcpy(recOut, nv.hdr, nv.hl);
+    memcpy(recOut + nv.hl, nv.data, pl);
+    recLen = nv.hl + pl;
+    // store, replacing a stale copy of the same version first, else the oldest
+    uint8_t at = nextIns[slot] % MLINK_DELTA_VERS;
+    for (uint8_t i = 0; i < MLINK_DELTA_VERS; i++)
+        if (ring[i].valid && ring[i].ver == ver)
+            at = i;
+    if (&ring[at] == base)
+        at = (at + 1) % MLINK_DELTA_VERS; // never overwrite the base we just used
+    ring[at] = nv;
+    nextIns[slot] = at + 1;
+    return 4 + dlen;
+}
+
+// ---------------- endpoint ----------------
+uint8_t mlinkBacklogEncode(uint32_t b) { return b == 0 ? 0 : (b >= 255 * 16 ? 255 : (uint8_t)((b + 15) / 16)); }
+uint32_t mlinkBacklogDecode(uint8_t c) { return (uint32_t)c * 16; }
+
+void MlinkEndpoint::ingress(const uint8_t *d, uint32_t n, uint32_t now)
+{
+    mav.parse(d, n, [&](const uint8_t *f, uint16_t len) {
+        uint8_t rec[300];
+        uint8_t rel;
+        uint32_t key;
+        st.framesIn++;
+        uint16_t rl = mlinkEncodeRecord(f, len, rec, rel, key, st);
+        if (!rl)
+            return;
+        if (rel || rl > MLINK_STREAM_REC_MAX)
+        {
+            if (relTx.push(rec, rl, rel == 2))
+                st.relBytesIn += rl;
+            else
+                st.relDropFull++;
+        }
+        else
+            streams.put(key, rec, rl, now, st);
+    });
+}
+
+uint16_t MlinkEndpoint::buildPacket(uint8_t *pkt, uint16_t maxLen, uint32_t now, uint8_t grantOut)
+{
+    uint8_t cum;
+    uint16_t bm;
+    relRx.ack(cum, bm);
+    const uint32_t stamp = ++txStamp;
+    uint16_t h = extHdr;
+    if (ground)
+        pkt[h++] = grantOut;
+    st.dbgTxCum = cum;
+    st.dbgNextSeq = relTx.nextSeqNo();
+    pkt[h++] = cum | (rxSinceTx ? 0x80 : 0); // bit 7: "I received your last packet" (streams delta bases)
+    rxSinceTx = false;
+    pkt[h++] = bm & 0xFF;
+    pkt[h++] = bm >> 8;
+    if (!ground)
+        pkt[h++] = mlinkBacklogEncode(backlogBytes());
+    if (maxLen < h + 2)
+        return h + 2; // header only; caller sized it
+    uint16_t body = maxLen - h - 2, w = 0;
+    uint8_t *b = pkt + h;
+    bool relWaiting = relTx.backlog() > 0, strWaiting = streams.pendingBytes() > 0;
+    if (relWaiting && strWaiting)
+    {
+        uint16_t relCap = (uint16_t)((uint32_t)body * pol.relSharePct / 100);
+        w += relTx.fill(b + w, relCap, stamp, st);
+        w += streams.fill(b + w, body - w, now, st);
+        w += relTx.fill(b + w, body - w, stamp, st);
+    }
+    else
+    {
+        w += relTx.fill(b + w, body, stamp, st);
+        w += streams.fill(b + w, body - w, now, st);
+    }
+    st.pktTx++;
+    return h + w + 2; // + CRC16
+}
+
+void MlinkEndpoint::deliverLane(MlinkRing<MLINK_REL_RX_BUF> &ring)
+{
+    uint8_t *tmp = scrA, *f = scrB;
+    for (;;)
+    {
+        uint16_t n = ring.peek(tmp, sizeof(scrA));
+        uint16_t fl = 0;
+        uint16_t used = eg.decode(tmp, n, f, fl);
+        if (!used)
+            return;
+        if (egress.free() < fl)
+            return; // serial side slow; leave it queued
+        egress.push(f, fl);
+        st.framesOut++;
+        ring.drop(used);
+    }
+}
+
+void MlinkEndpoint::deliverRel()
+{
+    deliverLane(relRx.out);
+    deliverLane(relRx.outLo);
+}
+
+void MlinkEndpoint::onPacket(const uint8_t *pkt, uint16_t len, uint32_t now)
+{
+    (void)now;
+    uint16_t h = peerExtHdr;
+    if (!ground)
+        lastGrant = pkt[h++];
+    uint8_t cum = pkt[h++];
+    streams.onLastPacketAck(cum & 0x80);
+    cum &= 0x3F;
+    rxSinceTx = true;
+    uint16_t bm = pkt[h] | (pkt[h + 1] << 8);
+    h += 2;
+    if (ground)
+        peerBacklog = mlinkBacklogDecode(pkt[h++]);
+    st.dbgRxCum = cum;
+    st.dbgRxBm = bm;
+    relTx.onAck(cum, bm, txStamp);
+    st.pktRx++;
+    uint16_t end = len - 2, i = h;
+    while (i < end)
+    {
+        uint8_t c = pkt[i];
+        uint8_t kind = c & 0xC0;
+        if (c == MLINK_CHUNK_END)
+            break;
+        if (kind == MLINK_CHUNK_SEG || kind == MLINK_CHUNK_SEG_LO)
+        {
+            uint8_t sl = pkt[i + 1];
+            if (i + 2 + sl > end)
+                break;
+            relRx.onSegment(c & 0x3F, kind == MLINK_CHUNK_SEG_LO, pkt + i + 2, sl, st);
+            i += 2 + sl;
+        }
+        else if (kind == MLINK_CHUNK_STREAM)
+        {
+            uint8_t *rec = scrA, *f = scrB;
+            uint16_t recLen, fl;
+            uint16_t used = streamRx.onChunk(pkt + i, end - i, rec, recLen, st);
+            if (!used)
+                break;
+            if (recLen && eg.decode(rec, recLen, f, fl) && egress.free() >= fl)
+            {
+                egress.push(f, fl);
+                st.framesOut++;
+            }
+            i += used;
+        }
+        else
+            break;
+    }
+    deliverRel();
+}

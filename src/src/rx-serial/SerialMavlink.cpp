@@ -5,6 +5,9 @@
 #include "common.h"
 #include "config.h"
 #include "device.h"
+#if defined(MLINK)
+#include "mlink_elrs.h"
+#endif
 
 #define MAVLINK_RC_PACKET_INTERVAL 10
 
@@ -66,6 +69,10 @@ uint32_t SerialMavlink::sendRCFrame(bool frameAvailable, bool frameMissed, uint3
 
 int SerialMavlink::getMaxSerialReadSize()
 {
+#if defined(MLINK)
+    if (OtaIsMlink)
+        return 256;
+#endif
     return MAV_INPUT_BUF_LEN - mavlinkInputBuffer.size();
 }
 
@@ -73,6 +80,13 @@ void SerialMavlink::processBytes(uint8_t *bytes, u_int16_t size)
 {
     if (connectionState == connected)
     {
+#if defined(MLINK)
+        if (OtaIsMlink)
+        {
+            MlinkSerialIn(bytes, size);
+            return;
+        }
+#endif
         mavlinkInputBuffer.atomicPushBytes(bytes, size);
     }
 }
@@ -88,6 +102,13 @@ void SerialMavlink::sendQueuedData(uint32_t maxBytesToSend)
 
         // Software-based flow control for mavlink
         uint8_t percentage_remaining = ((MAV_INPUT_BUF_LEN - mavlinkInputBuffer.size()) * 100) / MAV_INPUT_BUF_LEN;
+#if defined(MLINK)
+        if (OtaIsMlink)
+        {
+            const uint32_t bl = MlinkRelBacklog();
+            percentage_remaining = bl < 8192 ? 100 : bl < 20000 ? 75 : bl < 30000 ? 40 : 10;
+        }
+#endif
 
         // Populate radio status packet
         const mavlink_radio_status_t radio_status {
@@ -107,6 +128,16 @@ void SerialMavlink::sendQueuedData(uint32_t maxBytesToSend)
         _outputPort->write(buf, len);
     }
 
+#if defined(MLINK)
+    if (OtaIsMlink)
+    {
+        uint8_t mb[256];
+        uint16_t mn;
+        while ((mn = MlinkSerialOut(mb, sizeof(mb))) > 0)
+            _outputPort->write(mb, mn);
+        return;
+    }
+#endif
     auto size = mavlinkOutputBuffer.size();
     if (size == 0)
     {
@@ -152,6 +183,10 @@ void SerialMavlink::forwardMessage(const uint8_t *data)
 
 bool SerialMavlink::GetNextPayload(uint8_t* nextPayloadSize, uint8_t *payloadData)
 {
+#if defined(MLINK)
+    if (OtaIsMlink)
+        return false;
+#endif
     if (mavlinkInputBuffer.size() == 0)
     {
         return false;

@@ -1,0 +1,144 @@
+// Endpoint-level stress: real SITL capture bytes on BOTH ends through ground/air MlinkEndpoints with random loss.
+// Checks: every reliable frame (both lanes) arrives exactly once, in order, bit-exact apart from seq/CRC; no stall.
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <algorithm>
+#include <random>
+#include <vector>
+#include "../../src/lib/MLINK/mlink.h"
+#include "../../src/lib/MLINK/mlink_msgtable.h"
+
+static std::vector<uint8_t> loadCapture(const char *path)
+{
+    std::vector<uint8_t> out;
+    FILE *f = fopen(path, "rb");
+    if (!f) { perror(path); exit(1); }
+    for (;;)
+    {
+        double t; uint32_t n;
+        if (fread(&t, 8, 1, f) != 1 || fread(&n, 4, 1, f) != 1) break;
+        size_t o = out.size();
+        out.resize(o + n);
+        if (fread(out.data() + o, 1, n, f) != n) break;
+    }
+    fclose(f);
+    return out;
+}
+
+// split a byte stream into frames and keep the reliable ones' (msgid, payload) as the expected sequence
+struct Frame { uint32_t msgid; std::vector<uint8_t> payload; };
+static int msgIndexT(uint32_t id) { for (int i = 0; i < MLINK_MSG_COUNT; i++) if (MLINK_MSGS[i].msgid == id) return i; return -1; }
+static void frames(const std::vector<uint8_t> &b, std::vector<Frame> &rel, bool onlyReliable)
+{
+    MlinkMav m;
+    m.parse(b.data(), b.size(), [&](const uint8_t *f, uint16_t len) {
+        if (f[0] != 0xFD || (f[2] & 1)) return;
+        uint32_t id = f[7] | (f[8] << 8) | ((uint32_t)f[9] << 16);
+        int i = msgIndexT(id);
+        if (i < 0 || !MlinkMav::checkCrc(f, len, MLINK_MSGS[i].crcExtra)) return;
+        if (onlyReliable && !MLINK_MSGS[i].reliable) return;
+        rel.push_back({id, std::vector<uint8_t>(f + 10, f + 10 + f[1])});
+    });
+}
+
+static bool sameReliable(const std::vector<Frame> &a, const std::vector<Frame> &b, const char *dir)
+{
+    // per lane order is guaranteed; across lanes it is not. compare each lane separately.
+    for (int lane = 1; lane <= 2; lane++)
+    {
+        std::vector<const Frame *> x, y;
+        for (auto &f : a) if (MLINK_MSGS[msgIndexT(f.msgid)].reliable == lane) x.push_back(&f);
+        for (auto &f : b) if (MLINK_MSGS[msgIndexT(f.msgid)].reliable == lane) y.push_back(&f);
+        if (x.size() != y.size()) { printf("%s lane %d: sent %zu reliable frames, got %zu\n", dir, lane, x.size(), y.size()); return false; }
+        for (size_t i = 0; i < x.size(); i++)
+            if (x[i]->msgid != y[i]->msgid || x[i]->payload != y[i]->payload) { printf("%s lane %d: mismatch at %zu\n", dir, lane, i); return false; }
+    }
+    return true;
+}
+
+int main(int argc, char **argv)
+{
+    double loss = atof(argv[1]);
+    unsigned seed = atoi(argv[2]);
+    auto airIn = loadCapture(argv[3]), gndIn = loadCapture(argv[4]);
+    std::mt19937 rng(seed);
+    std::uniform_real_distribution<double> u(0, 1);
+    static MlinkEndpoint gnd(true), air(false);
+    std::vector<uint8_t> airOut, gndOut;
+    size_t ai = 0, gi = 0;
+    uint8_t pkt[300], buf[4096];
+    uint32_t lastChange = 0; size_t lastTotal = 0;
+    for (uint32_t frame = 1; frame < 400000; frame++)
+    {
+        uint32_t now = frame * 30;
+        // feed ~60 B/frame each way (2 kB/s) so the link is saturated but the reliable queues are not overrun
+        size_t k = std::min<size_t>(60, airIn.size() - ai);
+        air.ingress(airIn.data() + ai, k, now); ai += k;
+        k = std::min<size_t>(30, gndIn.size() - gi);
+        gnd.ingress(gndIn.data() + gi, k, now); gi += k;
+
+        uint16_t ul = gnd.buildPacket(pkt, 66, now, 66);
+        if (getenv("DUMP") && frame < 4)
+        {
+            printf("frame %u uplink %u B:", frame, ul);
+            for (int i = 0; i < ul; i++) printf(" %02x", pkt[i]);
+            printf("\n");
+        }
+        if (u(rng) >= loss)
+        {
+            air.onPacket(pkt, ul, now);
+            if (getenv("DUMP") && frame < 4) printf("  air egress after: %u B\n", air.egressAvail());
+            uint16_t dl = air.buildPacket(pkt, air.lastGrant, now);
+            if (u(rng) >= loss) gnd.onPacket(pkt, dl, now);
+        }
+        uint16_t n;
+        while ((n = air.egressRead(buf, sizeof(buf))) > 0) airOut.insert(airOut.end(), buf, buf + n);
+        while ((n = gnd.egressRead(buf, sizeof(buf))) > 0) gndOut.insert(gndOut.end(), buf, buf + n);
+        size_t total = airOut.size() + gndOut.size();
+        if (total != lastTotal) { lastTotal = total; lastChange = frame; }
+        bool done = ai == airIn.size() && gi == gndIn.size() && air.relBacklog() == 0 && gnd.relBacklog() == 0;
+        if (done) break;
+        if (frame - lastChange > 3000)
+        {
+            printf("STALL frame %u: air relBacklog %u gnd relBacklog %u, air in %zu/%zu gnd in %zu/%zu\n", frame, air.relBacklog(),
+                   gnd.relBacklog(), ai, airIn.size(), gi, gndIn.size());
+            printf("  air st: segSent %u retx %u dup %u relIn %u relOut %u relDropFull %u | gnd st: segSent %u retx %u dup %u relIn %u relOut %u\n",
+                   air.st.segSent, air.st.segRetx, air.st.segDupRx, air.st.relBytesIn, air.st.relBytesOut, air.st.relDropFull,
+                   gnd.st.segSent, gnd.st.segRetx, gnd.st.segDupRx, gnd.st.relBytesIn, gnd.st.relBytesOut);
+            return 1;
+        }
+    }
+    std::vector<Frame> a1, a2, g1, g2;
+    frames(airIn, a1, true); frames(gndOut, a2, true);
+    frames(gndIn, g1, true); frames(airOut, g2, true);
+    if (getenv("DUMP"))
+    {
+        for (size_t i = 0; i < g2.size() && i < 5; i++) printf("air egress reliable #%zu msgid %u len %zu\n", i, g2[i].msgid, g2[i].payload.size());
+        for (size_t i = 0; i < g1.size(); i++) printf("gnd in reliable #%zu msgid %u len %zu\n", i, g1[i].msgid, g1[i].payload.size());
+        std::vector<Frame> all;
+        frames(airOut, all, false);
+        printf("air egress total frames %zu, bytes %zu\n", all.size(), airOut.size());
+    }
+    bool ok = sameReliable(a1, a2, "air->gnd") & sameReliable(g1, g2, "gnd->air");
+    // every delivered frame (streams included) must be bit-exact some frame that was sent: delta coding must never invent data
+    {
+        std::vector<Frame> in, out;
+        frames(airIn, in, false);
+        frames(gndOut, out, false);
+        std::vector<std::pair<uint32_t, std::vector<uint8_t>>> set;
+        for (auto &f : in) set.push_back({f.msgid, f.payload});
+        std::sort(set.begin(), set.end());
+        size_t bad = 0;
+        for (auto &f : out)
+            if (!std::binary_search(set.begin(), set.end(), std::make_pair(f.msgid, f.payload))) bad++;
+        const MlinkStats &s = air.st;
+        printf("  streams air->gnd: delivered %zu of %zu frames, invented %zu | delta %u full %u miss %u | stream bytes %u vs %u full (%.2fx)\n",
+               out.size(), in.size(), bad, s.strDelta, s.strFull, gnd.st.deltaMiss, s.strBytes, s.strRawBytes,
+               s.strRawBytes ? (double)s.strBytes / s.strRawBytes : 0.0);
+        if (bad) ok = false;
+    }
+    printf("%s loss %.2f seed %u: reliable air->gnd %zu, gnd->air %zu frames; drops air %u gnd %u\n", ok ? "OK" : "FAIL", loss, seed,
+           a1.size(), g1.size(), air.st.relDropFull, gnd.st.relDropFull);
+    return ok ? 0 : 1;
+}
