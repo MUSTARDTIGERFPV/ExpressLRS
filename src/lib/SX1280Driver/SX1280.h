@@ -25,6 +25,9 @@ public:
                 uint8_t PreambleLength, bool InvertIQ, uint8_t PayloadLength,
                 uint32_t flrcSyncWord, uint16_t flrcCrcSeed, RadioBandMod::Combined modulation);
     void SetFrequencyReg(uint32_t freq, SX12XX_Radio_Number_t radioNumber, bool doRx = false);
+    // MLINK seamless rate switch: LoRa -> LoRa (explicit header) modulation change in place, keeps the frequency.
+    // ISR-safe; leaves the radio in standby (follow with RXnb/TXnb).
+    void ReconfigLoRaMlink(uint8_t bw, uint8_t sf, uint8_t cr, uint8_t preamble, uint8_t payloadLen);
     void SetOutputPower(int8_t power);
     void startCWTest(uint32_t freq, SX12XX_Radio_Number_t radioNumber);
 

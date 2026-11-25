@@ -26,7 +26,7 @@
 #define MLINK_STREAM_REC_MAX 200
 #define MLINK_REL_TX_BUF 4096     // priority lane: commands, missions, STATUSTEXT
 #ifndef MLINK_REL_TX_BUF_LO
-#define MLINK_REL_TX_BUF_LO 40960 // bulk lane: a whole ArduPilot param list (~38 KB compact)
+#define MLINK_REL_TX_BUF_LO 61440 // bulk lane: a whole ArduPilot param list (~40 KB compact) with room to spare
 #endif
 #define MLINK_REL_RX_BUF 2048
 #define MLINK_EGRESS_BUF 4096
@@ -36,6 +36,7 @@
 #define MLINK_CHUNK_SEG 0x40    // | seq(6), then len(1), data
 #define MLINK_CHUNK_STREAM 0x80 // then one record
 #define MLINK_CHUNK_SEG_LO 0xC0 // | seq(6): segment carrying bulk-lane bytes
+#define MLINK_CHUNK_CTRL 0x01   // then len(1), payload: link control for the glue (e.g. rate switch), first in a packet
 
 struct MlinkStats
 {
@@ -106,6 +107,47 @@ private:
 uint16_t mlinkRecordLen(const uint8_t *rec, uint16_t avail); // 0 if incomplete
 
 // ---------------- byte ring ----------------
+// ring over a buffer allocated at run time (the bulk lane: as big as the heap allows, see MlinkRelTx::allocBulk)
+class MlinkDynRing
+{
+public:
+    void init(uint8_t *mem, uint16_t capacity) { buf = mem; N = mem ? capacity : 0; head = count = 0; }
+    uint16_t capacity() const { return N; }
+    uint16_t size() const { return count; }
+    uint16_t free() const { return N - count; }
+    bool push(const uint8_t *d, uint16_t n)
+    {
+        if (n > free())
+            return false;
+        for (uint16_t i = 0; i < n; i++)
+            buf[((uint32_t)head + count + i) % N] = d[i];
+        count += n;
+        return true;
+    }
+    uint16_t peek(uint8_t *d, uint16_t n, uint16_t off = 0) const
+    {
+        if (off >= count)
+            return 0;
+        if (n > count - off)
+            n = count - off;
+        for (uint16_t i = 0; i < n; i++)
+            d[i] = buf[((uint32_t)head + off + i) % N];
+        return n;
+    }
+    void drop(uint16_t n)
+    {
+        if (n > count)
+            n = count;
+        if (N)
+            head = (uint16_t)(((uint32_t)head + n) % N);
+        count -= n;
+    }
+
+private:
+    uint8_t *buf = nullptr;
+    uint16_t N = 0, head = 0, count = 0;
+};
+
 template <uint16_t N> class MlinkRing
 {
 public:
@@ -148,6 +190,9 @@ class MlinkRelTx
 {
 public:
     bool push(const uint8_t *rec, uint16_t n, bool bulk) { return bulk ? qLo.push(rec, n) : q.push(rec, n); }
+    // allocate the bulk lane: the largest of MLINK_REL_TX_BUF_LO, 48K, 40K, 32K, 16K, 4K the heap gives; returns it
+    uint16_t allocBulk();
+    uint16_t bulkCapacity() const { return qLo.capacity(); }
     uint32_t backlog() const; // unsent + unacked bytes
     uint32_t bulkBacklog() const { return qLo.size(); }
     // write segment chunks into out (max bytes), returns bytes written; pktStamp = stamp of this packet
@@ -163,7 +208,7 @@ private:
     Seg win[MLINK_WINDOW];
     uint8_t nextSeq = 0;
     MlinkRing<MLINK_REL_TX_BUF> q;
-    MlinkRing<MLINK_REL_TX_BUF_LO> qLo;
+    MlinkDynRing qLo;
     uint16_t inflightBytes = 0;
 };
 
@@ -251,14 +296,20 @@ struct MlinkPolicy
     // Gate closes above flowHi bulk bytes and reopens below flowLo; while closed report 30 once a second, then
     // report 93 at 10 Hz until the slowdown we caused is unwound, else 100 once a second.
     bool flowGate = true;
-    uint32_t flowHi = 16384, flowLo = 8192;
+    uint32_t flowHi = 45056, flowLo = 30720; // only near full: gating makes ArduPilot slow its streams x4
     bool drainHeld = true;  // re-drain held in-order segments after the consumer frees ring space
 };
 
 class MlinkEndpoint
 {
 public:
-    explicit MlinkEndpoint(bool isGround) : extHdr(isGround ? 11 : 5), peerExtHdr(isGround ? 5 : 11), ground(isGround) {}
+    explicit MlinkEndpoint(bool isGround) : extHdr(isGround ? 11 : 5), peerExtHdr(isGround ? 5 : 11), ground(isGround)
+    {
+        // flow gate thresholds follow what the heap gave us: close at 3/4, reopen at 1/2
+        const uint32_t cap = relTx.allocBulk();
+        pol.flowHi = cap * 3 / 4;
+        pol.flowLo = cap / 2;
+    }
     // serial side
     void ingress(const uint8_t *d, uint32_t n, uint32_t nowMs);
     uint16_t egressAvail() const { return egress.size(); }
@@ -286,6 +337,11 @@ public:
     // air side: call often (every packet is fine); may queue a RADIO_STATUS toward the FC
     void flowTick(uint32_t nowMs);
     uint8_t flowRssi = 255, flowRemRssi = 255; // filled by the glue if it has them (255 = unknown)
+    // link control riding in packets: set ctrlOut/ctrlOutLen to send it in every packet until cleared; a received one
+    // lands in ctrlIn/ctrlInLen with ctrlInNew set (the glue clears the flag)
+    uint8_t ctrlOut[6], ctrlOutLen = 0;
+    uint8_t ctrlIn[6], ctrlInLen = 0;
+    volatile bool ctrlInNew = false;
     uint8_t lastTxbuf = 100;
 
 private:

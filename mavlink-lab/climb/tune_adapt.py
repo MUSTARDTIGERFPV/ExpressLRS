@@ -6,7 +6,8 @@ usage: tune_adapt.py ladder.json K [rounds]
 import json, sys
 import sweep
 
-SCENS = ["sweep:-80:-120:120", "sweep:-90:-115:60", "ramp:-85:-118:150"]
+# stay inside the slowest rate's range: past it every policy loses the link and the score says nothing about adapting
+SCENS = ["sweep:-80:-112:120", "sweep:-92:-110:40", "ramp:-85:-112:150"]
 SEEDS = (1, 2, 3)
 
 
@@ -24,7 +25,7 @@ def evaluate(modes, p, cap="light"):
     for sc in SCENS:
         for s in SEEDS:
             a = ["--cap", f"{sweep.CAPS}/{cap}.bin", "--work", "mixed:240", "--scen", sc, "--seed", str(s), "--intf", "2:2000",
-                 "--adapt", f"{p['down']}:{p['up']}:{p['loss']}:{p['win']}:{p['hold']}:{p['ann']}"]
+                 "--adapt", f"{p['down']}:{p['up']}:{p['lq']}:{p['hold']}:{p['ann']}:{p['lqup']}"]
             for m in modes:
                 a += ["--mode", m]
             jobs.append(a)
@@ -32,15 +33,15 @@ def evaluate(modes, p, cap="light"):
     return sum(adapt_cost(d) for d in rows) / len(rows), rows
 
 
-STEPS = {"down": [1, 2, 3, 4, 6, 8], "up": [4, 6, 8, 10, 12, 15], "loss": [0.1, 0.15, 0.25, 0.35, 0.5],
-         "win": [8, 12, 25, 40, 60], "hold": [10, 20, 40, 80, 150], "ann": [2, 4, 6, 10]}
+STEPS = {"down": [0, 1, 2, 3, 4, 6, 8], "up": [4, 6, 8, 10, 12, 15], "lq": [50, 60, 70, 75, 80, 90],
+         "hold": [1000, 2000, 3000, 5000, 8000], "ann": [3, 5, 8, 12], "lqup": [70, 80, 85, 90, 95]}
 
 if __name__ == "__main__":
     sweep.snapshot()
     lad = json.load(open(sys.argv[1]))
     modes = lad["ladders"][sys.argv[2]]["modes"]
     rounds = int(sys.argv[3]) if len(sys.argv) > 3 else 2
-    p = {"down": 3, "up": 9, "loss": 0.25, "win": 25, "hold": 40, "ann": 4}
+    p = {"down": 3, "up": 9, "lq": 75, "hold": 3000, "ann": 8, "lqup": 85}
     best, _ = evaluate(modes, p)
     print(f"start {best:.1f} {p}", flush=True)
     for r in range(rounds):

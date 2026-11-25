@@ -42,9 +42,9 @@ expresslrs_mod_settings_s ExpressLRS_AirRateConfig[RATE_MAX] = {
 #if defined(MLINK)
     // MLINK frame mode: interval = one frame (uplink + downlink, split per frame by the announced grant);
     // PayloadLength = max explicit-header length. The TLM ratio field is ignored by the frame-mode paths.
-   ,{10, RadioBandMod::Combined::LORA_2G4, RATE_MLINK_2G4_SF6,     SX1280_LORA_BW_0800,         SX1280_LORA_SF6,  SX1280_LORA_CR_4_5,    12, TLM_RATIO_1_2,   4, 30000, 96, 1}
-   ,{11, RadioBandMod::Combined::LORA_2G4, RATE_MLINK_2G4_SF7,     SX1280_LORA_BW_0800,         SX1280_LORA_SF7,  SX1280_LORA_CR_LI_4_5, 12, TLM_RATIO_1_2,   2, 20000, 66, 1}
-   ,{12, RadioBandMod::Combined::LORA_2G4, RATE_MLINK_2G4_SF7_LI8, SX1280_LORA_BW_0800,         SX1280_LORA_SF7,  SX1280_LORA_CR_LI_4_8, 12, TLM_RATIO_1_2,   2, 30000, 66, 1}
+   ,{10, RadioBandMod::Combined::LORA_2G4, RATE_MLINK_2G4_SF6,     SX1280_LORA_BW_1600,         SX1280_LORA_SF5,  SX1280_LORA_CR_4_6,    12, TLM_RATIO_1_2,   4, 16000, 96, 1}
+   ,{11, RadioBandMod::Combined::LORA_2G4, RATE_MLINK_2G4_SF7,     SX1280_LORA_BW_0800,         SX1280_LORA_SF6,  SX1280_LORA_CR_4_5,    12, TLM_RATIO_1_2,   4, 30000, 96, 1}
+   ,{12, RadioBandMod::Combined::LORA_2G4, RATE_MLINK_2G4_SF7_LI8, SX1280_LORA_BW_0400,         SX1280_LORA_SF8,  SX1280_LORA_CR_4_6,    12, TLM_RATIO_1_2,   2, 150000, 128, 1}
 #endif
 };
 
@@ -60,9 +60,9 @@ expresslrs_rf_pref_params_s ExpressLRS_AirRateRFperf[RATE_MAX] = {
     {8, -112,  7605, 3500, 2500, 11, 5000, SNR_SCALE( 0), SNR_SCALE(8.5)},
     {9, -115, 10798, 4000, 2500,  0, 5000, SNR_SCALE(-1), SNR_SCALE(6.5)}
 #if defined(MLINK)
-   ,{10, -108, 10500, 3000, 2500,  6, 5000, SNR_SCALE( 3), SNR_SCALE(9.5)}
-   ,{11, -112, 18470, 3500, 2500, 10, 5000, SNR_SCALE( 0), SNR_SCALE(8.5)}
-   ,{12, -113, 27600, 4000, 2500, 10, 5000, SNR_SCALE(-1), SNR_SCALE(7.5)}
+   ,{10, -103,  4500, 3000, 2500,  6, 5000, SNR_SCALE( 5), SNR_SCALE(9.5)}
+   ,{11, -108, 10700, 3000, 2500,  6, 5000, SNR_SCALE( 3), SNR_SCALE(9.5)}
+   ,{12, -116, 60000, 4500, 4000, 10, 5000, SNR_SCALE(-3), SNR_SCALE(6.5)}
 #endif
 };
 #endif

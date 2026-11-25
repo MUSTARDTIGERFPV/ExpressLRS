@@ -16,9 +16,6 @@ static portMUX_TYPE mlinkMux = portMUX_INITIALIZER_UNLOCKED;
 #define MLINK_LOCK() portENTER_CRITICAL_SAFE(&mlinkMux)
 #define MLINK_UNLOCK() portEXIT_CRITICAL_SAFE(&mlinkMux)
 
-static MlinkLora air{MlinkChip::SX128x, 6, 812500, 1, true, 12, true, false};
-static uint8_t maxLen = 66;
-
 // ---------------- frame mode ----------------
 // One timer interval = one frame = [uplink][downlink]. The uplink of frame k announces the downlink grant G of frame
 // k+1 (the endpoint's grant byte); the grant fixes where the RX's downlink starts:
@@ -26,108 +23,203 @@ static uint8_t maxLen = 66;
 //   upMax(G)   = longest uplink ending TURN before dlStart(G)
 // An RX that missed the announcement uses gDef, the grant that is safe for the longest uplink the TX ever sends, so
 // a lost uplink costs at most that frame's slot size, never a collision.
+// Tables for every MLINK rate are built in task context (float ToA); ISRs only switch the pointer.
 #define MLINK_GUARD_US 700     // downlink ends this long before the next uplink starts (TX startup + RX_DONE ISR)
 #define MLINK_TURN_US 1000     // uplink end -> downlink start (RX packet processing, then build + SPI + TX startup)
 #define MLINK_TOCK_LEAD_US 300 // RX tock (hop, nonce) this long before the next uplink starts
 #define MLINK_DL_LATENCY_US 600 // RX tick -> downlink on air (build, SPI write, TX startup)
-static uint32_t frameUs = 24000;
-static uint8_t upMaxFor[256];  // by grant
-static uint8_t grantFor[256];  // by uplink length: largest grant that still lets this uplink through
-static uint8_t gDef = 0, upCap = 0, upShareCap = 0, upMinLen = 0;
-static uint8_t txCurGrant = 0; // TX: grant announced for the current frame
+#define MLINK_MAX_RATES 8
+
+struct MlinkRateTab
+{
+    bool valid;
+    uint8_t rateIdx, maxLen;
+    uint32_t frameUs;
+    uint16_t toa[256];
+    uint8_t upMaxFor[256]; // by grant
+    uint8_t grantFor[256]; // by uplink length: largest grant that still lets this uplink through
+    uint8_t gDef, upCap, upShareCap;
+    uint16_t segGround, segAir;
+};
+static MlinkRateTab tabs[MLINK_MAX_RATES];
+static MlinkRateTab *cur = &tabs[0];
+static const uint8_t upMinLen = 11 + 4 + 2; // ground header + CRC
+static uint8_t txCurGrant = 0;              // TX: grant announced for the current frame
 static volatile uint8_t rxAnnGrant = 0;
 static volatile bool rxAnnValid = false;
-static uint8_t rxGrantThis = 0; // RX: grant for the current frame (set at the previous tick)
+static uint8_t rxGrantThis = 0;             // RX: grant for the current frame (set at the previous tick)
+static bool epIsGround = false;
+// rate switch: TX schedules, RX follows (both at the same nonce)
+static volatile int16_t swRate = -1;  // pending target rate index
+static volatile uint8_t swNonce = 0;  // switch takes effect for the frame with (nonce & 0xFF) == swNonce
 
 void MlinkInit(bool isGround)
 {
     // the endpoint's windows/tables rely on zeroed state (as static objects get on the host): calloc + placement new
     if (!mlinkEp)
-        mlinkEp = new (calloc(1, sizeof(MlinkEndpoint))) MlinkEndpoint(isGround);
+    {
+        void *mem = calloc(1, sizeof(MlinkEndpoint));
+        if (mem) // out of heap: MLINK stays off (every entry point checks mlinkEp) instead of crashing at boot
+            mlinkEp = new (mem) MlinkEndpoint(isGround);
+    }
+    epIsGround = isGround;
 }
 
-// time on air per packet length, filled in task context: the ISR may not touch the FPU on ESP32
-static uint16_t toaTable[256];
-
-void MlinkSetAirParams(uint8_t sf, uint8_t crLi, uint8_t preamble, uint8_t len, uint32_t frame, bool isGround)
+static MlinkRateTab *findTab(uint8_t rateIdx)
 {
-    air.sf = sf;
+    for (auto &t : tabs)
+        if (t.valid && t.rateIdx == rateIdx)
+            return &t;
+    return nullptr;
+}
+
+void MlinkPrepareRate(uint8_t rateIdx, uint8_t sf, uint8_t crLi, uint8_t preamble, uint8_t len, uint32_t frame, uint32_t bwHz)
+{
+    MlinkRateTab *t = findTab(rateIdx);
+    if (!t)
+        for (auto &x : tabs)
+            if (!x.valid) { t = &x; break; }
+    if (!t)
+        return;
+    MlinkLora air{MlinkChip::SX128x, sf, bwHz, 1, false, preamble, true, false};
     // SX1280 CR codes: 0x01..0x04 = 4/5..4/8, 0x05/0x06/0x07 = LI 4/5, 4/6, 4/8
     air.longInterleave = crLi >= 0x05;
     air.cr = crLi == 0x07 ? 4 : crLi == 0x06 ? 2 : crLi == 0x05 ? 1 : crLi;
-    air.preamble = preamble;
-    maxLen = len;
-    frameUs = frame;
+    t->rateIdx = rateIdx;
+    t->maxLen = len;
+    t->frameUs = frame;
     for (uint16_t l = 0; l < 256; l++)
-        toaTable[l] = (uint16_t)mlinkToaUs(air, l);
-    // frame tables
-    const uint8_t gMin = (uint8_t)(5 + 4 + 2 + 3);  // air header + CRC + a little body
-    upMinLen = (uint8_t)(11 + 4 + 2);              // ground header + CRC
-    for (uint16_t G = 0; G <= maxLen; G++)
+        t->toa[l] = (uint16_t)mlinkToaUs(air, l);
+    const uint8_t gMin = (uint8_t)(5 + 4 + 2 + 3); // air header + CRC + a little body
+    for (uint16_t G = 0; G <= len; G++)
     {
-        int32_t dlStart = (int32_t)frameUs - MLINK_GUARD_US - (int32_t)toaTable[G];
+        int32_t dlStart = (int32_t)frame - MLINK_GUARD_US - (int32_t)t->toa[G];
         uint8_t best = 0;
-        for (uint16_t L = 1; L <= maxLen; L++)
-            if ((int32_t)toaTable[L] + MLINK_TURN_US <= dlStart)
+        for (uint16_t L = 1; L <= len; L++)
+            if ((int32_t)t->toa[L] + MLINK_TURN_US <= dlStart)
                 best = (uint8_t)L;
-        upMaxFor[G] = best;
+        t->upMaxFor[G] = best;
     }
-    for (uint16_t L = 0; L <= maxLen; L++)
+    for (uint16_t L = 0; L <= len; L++)
     {
         uint8_t g = 0;
-        for (uint16_t G = gMin; G <= maxLen; G++)
-            if (upMaxFor[G] >= L)
+        for (uint16_t G = gMin; G <= len; G++)
+            if (t->upMaxFor[G] >= L)
                 g = (uint8_t)G;
-        grantFor[L] = g;
+        t->grantFor[L] = g;
     }
     // longest uplink the TX may ever send: it must leave room for at least the minimum downlink
-    upCap = upMaxFor[gMin] < maxLen ? upMaxFor[gMin] : maxLen;
-    gDef = grantFor[upCap];
+    t->upCap = t->upMaxFor[gMin] < len ? t->upMaxFor[gMin] : len;
+    t->gDef = t->grantFor[t->upCap];
     // when both ends are busy the uplink gets at most half of the frame's airtime
-    upShareCap = upMinLen;
-    for (uint16_t L = upMinLen; L <= upCap; L++)
-        if (toaTable[L] <= (frameUs - MLINK_GUARD_US - MLINK_TURN_US) / 2)
-            upShareCap = (uint8_t)L;
-    txCurGrant = gDef;
+    t->upShareCap = upMinLen;
+    for (uint16_t L = upMinLen; L <= t->upCap; L++)
+        if (t->toa[L] <= (frame - MLINK_GUARD_US - MLINK_TURN_US) / 2)
+            t->upShareCap = (uint8_t)L;
+    const uint8_t gBusy = t->grantFor[t->upShareCap];
+    t->segGround = (uint16_t)(t->upShareCap - 11 - 4 - 2);
+    t->segAir = (uint16_t)(gBusy > 15 ? gBusy - 5 - 4 - 2 : 4);
+    t->valid = true;
+}
+
+// segments in flight survive a rate switch: size them for the smallest body over every prepared rate
+static void applySegMax()
+{
+    if (!mlinkEp)
+        return;
+    uint16_t m = 0xFFFF;
+    for (auto &t : tabs)
+        if (t.valid)
+        {
+            uint16_t s = epIsGround ? t.segGround : t.segAir;
+            if (s < m)
+                m = s;
+        }
+    mlinkEp->pol.segMax = m == 0xFFFF ? 0 : m;
+}
+
+void ICACHE_RAM_ATTR MlinkSelectRate(uint8_t rateIdx)
+{
+    MlinkRateTab *t = findTab(rateIdx);
+    if (!t)
+        return;
+    cur = t;
+    // grants of the old rate mean nothing in the new one: both ends start the new rate with its default slot
+    txCurGrant = t->gDef;
     rxAnnValid = false;
-    rxGrantThis = gDef;
-    if (mlinkEp)
-    {
-        // segments must fit the smallest body each side can count on while busy
-        const uint8_t gBusy = grantFor[upShareCap];
-        mlinkEp->pol.segMax = isGround ? (uint16_t)(upShareCap - 11 - 4 - 2) : (uint16_t)(gBusy > 11 ? gBusy - 5 - 4 - 2 : 4);
-    }
+    rxGrantThis = t->gDef;
+}
+
+void MlinkSetAirParams(uint8_t rateIdx, uint8_t sf, uint8_t crLi, uint8_t preamble, uint8_t len, uint32_t frame, uint32_t bwHz)
+{
+    MlinkPrepareRate(rateIdx, sf, crLi, preamble, len, frame, bwHz);
+    MlinkSelectRate(rateIdx);
+    applySegMax();
+    swRate = -1;
 }
 
 uint8_t MlinkSyncPadLen()
 {
     // a SYNC carries no announcement: the RX will use gDef next frame, so must we
-    uint8_t l = upMaxFor[txCurGrant];
-    txCurGrant = gDef;
+    uint8_t l = cur->upMaxFor[txCurGrant];
+    txCurGrant = cur->gDef;
     return l < 14 ? 14 : l;
 }
 
 int32_t ICACHE_RAM_ATTR MlinkPfdSlackUs(uint8_t rxLen)
 {
     // tock = next uplink start - TOCK_LEAD; the uplink started ToA(len) before RX_DONE
-    return (int32_t)frameUs - (int32_t)toaTable[rxLen] - MLINK_TOCK_LEAD_US;
+    return (int32_t)cur->frameUs - (int32_t)cur->toa[rxLen] - MLINK_TOCK_LEAD_US;
 }
 
 uint32_t ICACHE_RAM_ATTR MlinkRxNextTickOffsetUs()
 {
     // called at the tick of frame k, after the downlink went out: plan frame k+1 (uplink k carried its grant)
-    rxGrantThis = rxAnnValid ? rxAnnGrant : gDef;
+    rxGrantThis = rxAnnValid ? rxAnnGrant : cur->gDef;
     rxAnnValid = false;
-    if (rxGrantThis > maxLen)
-        rxGrantThis = gDef;
+    if (rxGrantThis > cur->maxLen || rxGrantThis == 0)
+        rxGrantThis = cur->gDef;
     // tick offset from the tock: tock is TOCK_LEAD before the uplink, the downlink goes on air DL_LATENCY after the tick
-    int32_t dlStart = (int32_t)frameUs - MLINK_GUARD_US - (int32_t)toaTable[rxGrantThis];
+    int32_t dlStart = (int32_t)cur->frameUs - MLINK_GUARD_US - (int32_t)cur->toa[rxGrantThis];
     int32_t off = dlStart + MLINK_TOCK_LEAD_US - MLINK_DL_LATENCY_US;
     return off > 1000 ? (uint32_t)off : 1000;
 }
 
-uint32_t ICACHE_RAM_ATTR MlinkToaUs(uint8_t len) { return toaTable[len]; }
-uint8_t MlinkMaxLen() { return maxLen; }
+uint32_t ICACHE_RAM_ATTR MlinkToaUs(uint8_t len) { return cur->toa[len]; }
+uint8_t MlinkMaxLen() { return cur->maxLen; }
+uint32_t ICACHE_RAM_ATTR MlinkFrameUs() { return cur->frameUs; }
+
+// ---------------- rate switching ----------------
+// The TX announces "rate r from the frame whose nonce&0xFF is n" in a control chunk in every uplink until then.
+bool MlinkTxScheduleSwitch(uint8_t rateIdx, uint32_t nonceNow, uint8_t inFrames)
+{
+    if (!mlinkEp || !findTab(rateIdx) || swRate >= 0)
+        return false;
+    const uint8_t n = (uint8_t)(nonceNow + inFrames);
+    MLINK_LOCK();
+    mlinkEp->ctrlOut[0] = 'R';
+    mlinkEp->ctrlOut[1] = rateIdx;
+    mlinkEp->ctrlOut[2] = n;
+    mlinkEp->ctrlOutLen = 3;
+    swNonce = n;
+    swRate = rateIdx;
+    MLINK_UNLOCK();
+    return true;
+}
+
+int16_t ICACHE_RAM_ATTR MlinkSwitchDue(uint32_t nonce)
+{
+    // nonce = the frame about to start; returns the rate to switch to now, or -1
+    if (swRate < 0 || (uint8_t)nonce != swNonce)
+        return -1;
+    int16_t r = swRate;
+    swRate = -1;
+    if (mlinkEp)
+        mlinkEp->ctrlOutLen = 0;
+    return r;
+}
+
+int16_t MlinkPendingSwitch() { return swRate; }
 
 void ICACHE_RAM_ATTR MlinkCrcSet(uint8_t *pkt, uint8_t len)
 {
@@ -171,6 +263,8 @@ uint16_t MlinkSerialOut(uint8_t *d, uint16_t max)
 
 uint8_t ICACHE_RAM_ATTR MlinkBuildUplink(uint8_t *pkt, const uint8_t *rcBlock)
 {
+    if (!mlinkEp)
+        return 0;
     memcpy(pkt, rcBlock, 11);
     MLINK_LOCK();
     // plan the next frame from the backlogs (same rule as mlsim): the uplink sized to what we have, capped at half
@@ -180,14 +274,14 @@ uint8_t ICACHE_RAM_ATTR MlinkBuildUplink(uint8_t *pkt, const uint8_t *rcBlock)
     if (own)
     {
         uint32_t want = upMinLen + own + 3 * (own / 200 + 1);
-        uint32_t cap = peer ? upShareCap : upCap;
+        uint32_t cap = peer ? cur->upShareCap : cur->upCap;
         upNext = want < cap ? want : cap;
         if (upNext < upMinLen)
             upNext = upMinLen;
     }
-    const uint8_t gNext = grantFor[upNext];
+    const uint8_t gNext = cur->grantFor[upNext];
     // this frame's uplink must fit the grant announced last frame
-    uint16_t len = mlinkEp->buildPacket(pkt, upMaxFor[txCurGrant], millis(), gNext);
+    uint16_t len = mlinkEp->buildPacket(pkt, cur->upMaxFor[txCurGrant], millis(), gNext);
     txCurGrant = gNext;
     MLINK_UNLOCK();
     MlinkCrcSet(pkt, len);
@@ -196,10 +290,12 @@ uint8_t ICACHE_RAM_ATTR MlinkBuildUplink(uint8_t *pkt, const uint8_t *rcBlock)
 
 uint8_t ICACHE_RAM_ATTR MlinkBuildDownlink(uint8_t *pkt, const uint8_t *linkStats4)
 {
+    if (!mlinkEp)
+        return 0;
     pkt[0] = PACKET_TYPE_LINKSTATS | 0x80; // marker bit: MLINK downlink
     memcpy(pkt + 1, linkStats4, 4);
     MLINK_LOCK();
-    uint16_t len = mlinkEp->buildPacket(pkt, rxGrantThis ? rxGrantThis : maxLen, millis());
+    uint16_t len = mlinkEp->buildPacket(pkt, rxGrantThis ? rxGrantThis : cur->maxLen, millis());
     MLINK_UNLOCK();
     if (len == OTA8_PACKET_SIZE)
     {
@@ -213,12 +309,23 @@ uint8_t ICACHE_RAM_ATTR MlinkBuildDownlink(uint8_t *pkt, const uint8_t *linkStat
 
 void ICACHE_RAM_ATTR MlinkOnPacket(const uint8_t *pkt, uint8_t len)
 {
+    if (!mlinkEp)
+        return;
     MLINK_LOCK();
     mlinkEp->onPacket(pkt, len, millis());
     if (!mlinkEp->isGround())
     {
         rxAnnGrant = mlinkEp->lastGrant; // the grant for the next frame
         rxAnnValid = true;
+        if (mlinkEp->ctrlInNew)
+        {
+            mlinkEp->ctrlInNew = false;
+            if (mlinkEp->ctrlInLen >= 3 && mlinkEp->ctrlIn[0] == 'R' && findTab(mlinkEp->ctrlIn[1]) && swRate < 0)
+            {
+                swNonce = mlinkEp->ctrlIn[2];
+                swRate = mlinkEp->ctrlIn[1];
+            }
+        }
     }
     MLINK_UNLOCK();
 }

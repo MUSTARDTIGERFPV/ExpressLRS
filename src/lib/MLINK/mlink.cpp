@@ -1,4 +1,5 @@
 #include "mlink.h"
+#include <cstdlib>
 #include "mlink_msgtable.h"
 
 // ---------------- helpers ----------------
@@ -213,6 +214,24 @@ uint16_t MlinkEgress::decode(const uint8_t *r, uint16_t avail, uint8_t *f, uint1
 }
 
 // ---------------- reliable sender ----------------
+uint16_t MlinkRelTx::allocBulk()
+{
+    static const uint16_t sizes[] = {MLINK_REL_TX_BUF_LO, 49152, 40960, 32768, 16384, 4096};
+    for (uint16_t s : sizes)
+    {
+        if (s > MLINK_REL_TX_BUF_LO)
+            continue;
+        uint8_t *m = (uint8_t *)malloc(s);
+        if (m)
+        {
+            qLo.init(m, s);
+            return s;
+        }
+    }
+    qLo.init(nullptr, 0);
+    return 0;
+}
+
 uint32_t MlinkRelTx::backlog() const { return (uint32_t)q.size() + qLo.size() + inflightBytes; }
 
 bool MlinkRelTx::hasRetx() const
@@ -681,9 +700,16 @@ uint16_t MlinkEndpoint::buildPacket(uint8_t *pkt, uint16_t maxLen, uint32_t now,
         return h + 2; // header only; caller sized it
     uint16_t body = maxLen - h - 2, w = 0;
     uint8_t *b = pkt + h;
+    if (ctrlOutLen && body >= ctrlOutLen + 2u)
+    {
+        b[w++] = MLINK_CHUNK_CTRL;
+        b[w++] = ctrlOutLen;
+        memcpy(b + w, ctrlOut, ctrlOutLen);
+        w += ctrlOutLen;
+    }
     // retransmissions first, with the whole body: a missing segment holds up the peer's whole window
     if (pol.retxFirst)
-        w += relTx.fill(b, body, stamp, st, true);
+        w += relTx.fill(b + w, body - w, stamp, st, true);
     relTx.maxSeg = pol.segMax ? (pol.segMax > 4 ? pol.segMax - 2 : 2) : 250;
     bool relWaiting = relTx.backlog() > 0, strWaiting = streams.pendingBytes() > 0;
     uint16_t wRel = w, wStr = 0;
@@ -773,6 +799,17 @@ void MlinkEndpoint::onPacket(const uint8_t *pkt, uint16_t len, uint32_t now)
         uint8_t kind = c & 0xC0;
         if (c == MLINK_CHUNK_END)
             break;
+        if (c == MLINK_CHUNK_CTRL)
+        {
+            uint8_t cl = pkt[i + 1];
+            if (i + 2 + cl > end || cl > sizeof(ctrlIn))
+                break;
+            memcpy(ctrlIn, pkt + i + 2, cl);
+            ctrlInLen = cl;
+            ctrlInNew = true;
+            i += 2 + cl;
+            continue;
+        }
         if (kind == MLINK_CHUNK_SEG || kind == MLINK_CHUNK_SEG_LO)
         {
             uint8_t sl = pkt[i + 1];
