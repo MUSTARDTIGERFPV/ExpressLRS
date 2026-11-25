@@ -1,5 +1,5 @@
 #!/bin/bash
 cd "$(dirname "$0")"
-g++ -O2 -g -std=c++17 -o /tmp/test_arq test_arq.cpp ../../src/lib/MLINK/mlink.cpp && g++ -O2 -g -std=c++17 -o /tmp/test_ep test_ep.cpp ../../src/lib/MLINK/mlink.cpp || exit 1
-for l in 0 0.1 0.3 0.5; do /tmp/test_arq $l 1; done
-for l in 0 0.1 0.3 0.5; do for s in 1 2; do /tmp/test_ep $l $s ../captures/params.bin ../captures/mp.bin; done; done
+g++ -O2 -g -std=c++17 -o ${TMPDIR:-/tmp}/test_arq test_arq.cpp ../../src/lib/MLINK/mlink.cpp && g++ -O2 -g -std=c++17 -o ${TMPDIR:-/tmp}/test_ep test_ep.cpp ../../src/lib/MLINK/mlink.cpp || exit 1
+for l in 0 0.1 0.3 0.5; do ${TMPDIR:-/tmp}/test_arq $l 1; done
+for l in 0 0.1 0.3 0.5; do for s in 1 2; do ${TMPDIR:-/tmp}/test_ep $l $s ../captures/params.bin ../captures/mp.bin; done; done
