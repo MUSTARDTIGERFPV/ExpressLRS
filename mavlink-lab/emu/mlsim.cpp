@@ -797,6 +797,8 @@ int main(int argc, char **argv)
         t += dt;
     }
     S.relDropAir = air.st.relDropFull;
+    if (getenv("MLSIM_SLOTS"))
+        fprintf(stderr, "slots air=%u gnd=%u evicted air=%u gnd=%u rec air=%u gnd=%u\n", air.st.strSlotsHi, ground.st.strSlotsHi, air.st.strEvicted, ground.st.strEvicted, air.st.strRecHi, ground.st.strRecHi);
 
     // ---------------- result
     auto rate = [&](uint32_t id) { double dur = t - 3; return dur > 0 ? S.outBy[id] / dur : 0; };

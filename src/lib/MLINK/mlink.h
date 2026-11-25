@@ -16,14 +16,24 @@
 // agreement state to lose (the air side only ever transmits in response to an uplink it decoded).
 #include <cstdint>
 #include <cstring>
+#include <cstdlib>
 
 #ifndef MLINK_WINDOW
 #define MLINK_WINDOW 16 // segments in flight per direction
 #endif
 #define MLINK_SEQ_MOD 64
 #define MLINK_MAX_PKT 255
-#define MLINK_STREAM_SLOTS 48
-#define MLINK_STREAM_REC_MAX 200
+#define MLINK_STREAM_SLOTS 64 // wire limit (6-bit slot); actual counts below, by direction
+#ifndef MLINK_SLOTS_AIR
+#define MLINK_SLOTS_AIR 40 // streams the air side sends (FC telemetry: ArduPilot uses ~30 keys)
+#endif
+#ifndef MLINK_SLOTS_GND
+#define MLINK_SLOTS_GND 12 // streams the ground side sends (GCS heartbeat, RC override, forwarded ADS-B, ...)
+#endif
+#ifndef MLINK_SEG_MAX
+#define MLINK_SEG_MAX 120  // largest ARQ segment payload (air packets are <= 128 B)
+#endif
+#define MLINK_STREAM_REC_MAX 96 // longer telemetry records go on the reliable lane
 #define MLINK_REL_TX_BUF 4096     // priority lane: commands, missions, STATUSTEXT
 #ifndef MLINK_REL_TX_BUF_LO
 #define MLINK_REL_TX_BUF_LO 61440 // bulk lane: a whole ArduPilot param list (~40 KB compact) with room to spare
@@ -46,6 +56,7 @@ struct MlinkStats
     uint32_t strIn, strSent, strSuperseded, strEvicted;
     uint32_t framesIn, framesOut, framesBad, rawFrames;
     uint32_t relDropFull;               // reliable records refused (ingress buffer full)
+    uint16_t strSlotsHi, strRecHi;      // most stream slots ever in use at once; longest stream record
     uint64_t strAgeSumMs;               // sum of queue age of sent stream records
     uint32_t strDelta, strFull, deltaMiss, strBytes, strRawBytes, deltaResets, segDupSent;
     uint32_t dbgMissInfo; uint32_t dbgAckBits, dbgFullRx, dbgDeltaRx; // last miss: slot<<24|ver<<20|back<<16|ring vers (4x4 bits, 0xF=empty)
@@ -205,10 +216,10 @@ public:
     uint8_t nextSeqNo() const { return nextSeq; }
     // ack from peer, covering our packets with stamp <= coveredStamp
     void onAck(uint8_t cum, uint16_t bitmap, uint32_t coveredStamp);
-    uint16_t maxSeg = 250;
+    uint16_t maxSeg = MLINK_SEG_MAX;
 
 private:
-    struct Seg { bool used, retx, bulk; uint8_t seq; uint8_t len; uint32_t stamp; uint8_t data[250]; };
+    struct Seg { bool used, retx, bulk; uint8_t seq; uint8_t len; uint32_t stamp; uint8_t data[MLINK_SEG_MAX]; };
     Seg win[MLINK_WINDOW];
     uint8_t nextSeq = 0;
     MlinkRing<MLINK_REL_TX_BUF> q;
@@ -230,7 +241,7 @@ public:
     MlinkRing<MLINK_REL_RX_BUF> outLo; // bulk lane
 
 private:
-    struct Slot { bool have, bulk; uint8_t len; uint8_t data[250]; };
+    struct Slot { bool have, bulk; uint8_t len; uint8_t data[MLINK_SEG_MAX]; };
     Slot ro[MLINK_WINDOW];
     uint8_t next = 0;
 };
@@ -274,7 +285,27 @@ private:
         uint8_t base[MLINK_DELTA_MAXPL], sent[MLINK_DELTA_MAXPL];
     };
     uint16_t encode(Ent &x, uint8_t slot, uint8_t *out, uint16_t room, MlinkStats &st, bool commit);
-    Ent e[MLINK_STREAM_SLOTS];
+    struct Span
+    {
+        Ent *p = nullptr;
+        uint8_t n = 0;
+        Ent *begin() const { return p; }
+        Ent *end() const { return p + n; }
+        Ent &operator[](int i) const { return p[i]; }
+    } e;
+
+public:
+    // allocate n slots (heap); false if out of memory (then nothing is ever sent as a stream)
+    bool init(uint8_t n)
+    {
+        e.p = (Ent *)calloc(n, sizeof(Ent));
+        e.n = e.p ? n : 0;
+        return e.p != nullptr;
+    }
+    MlinkStreams() = default;
+    MlinkStreams(const MlinkStreams &) = delete;
+    MlinkStreams &operator=(const MlinkStreams &) = delete;
+    ~MlinkStreams() { free(e.p); }
 };
 
 class MlinkStreamRx
@@ -286,8 +317,21 @@ public:
 
 private:
     struct Ver { bool valid; uint8_t ver, hl, len; uint8_t hdr[8]; uint8_t data[MLINK_DELTA_MAXPL]; };
-    Ver v[MLINK_STREAM_SLOTS][MLINK_DELTA_VERS];
-    uint8_t nextIns[MLINK_STREAM_SLOTS];
+    struct Ring { Ver v[MLINK_DELTA_VERS]; uint8_t nextIns; };
+    Ring *r = nullptr;
+    uint8_t nSlots = 0;
+
+public:
+    bool init(uint8_t n)
+    {
+        r = (Ring *)calloc(n, sizeof(Ring));
+        nSlots = r ? n : 0;
+        return r != nullptr;
+    }
+    MlinkStreamRx() = default;
+    MlinkStreamRx(const MlinkStreamRx &) = delete;
+    MlinkStreamRx &operator=(const MlinkStreamRx &) = delete;
+    ~MlinkStreamRx() { free(r); }
 };
 
 // ---------------- endpoint ----------------
@@ -314,6 +358,9 @@ class MlinkEndpoint
 public:
     explicit MlinkEndpoint(bool isGround) : extHdr(isGround ? 11 : 5), peerExtHdr(isGround ? 5 : 11), ground(isGround)
     {
+        // stream tables by direction: we send our side's streams and receive the peer's
+        streams.init(isGround ? MLINK_SLOTS_GND : MLINK_SLOTS_AIR);
+        streamRx.init(isGround ? MLINK_SLOTS_AIR : MLINK_SLOTS_GND);
         // flow gate thresholds follow what the heap gave us: close at 3/4, reopen at 1/2
         const uint32_t cap = relTx.allocBulk();
         pol.flowHi = cap * 3 / 4;
