@@ -211,7 +211,8 @@ private:
     {
         bool used, pending, sentFlag;
         uint32_t key;
-        uint32_t t;
+        uint32_t t;             // when the newest copy arrived (age statistic)
+        uint32_t since;         // when this slot became pending (scheduling: a superseded copy keeps its place)
         uint8_t len;
         uint8_t rec[MLINK_STREAM_REC_MAX];
         uint8_t ver;            // version of the last copy put on the air
@@ -287,6 +288,7 @@ private:
     MlinkStreams streams;
     MlinkStreamRx streamRx;
     bool rxSinceTx = false;
+    uint32_t shareRel = 0, shareStr = 0; // decayed bytes sent per class (x16), for the long-run reliable/stream split
     // scratch for the receive path (runs in the radio ISR on ESP32: keep it off the small ISR stack; calls are serialised)
     uint8_t scrA[300], scrB[300];
     MlinkEgress eg;
