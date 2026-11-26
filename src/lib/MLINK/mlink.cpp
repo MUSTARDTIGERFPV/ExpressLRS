@@ -729,7 +729,7 @@ void MlinkEndpoint::ingress(const uint8_t *d, uint32_t n, uint32_t now)
         if (f[0] == 0xFD && f[7] == 76 && f[8] == 0 && f[9] == 0 && f[1] >= 32 && f[10 + 31] == 68)
         {
             const uint16_t cmd = f[10 + 28] | (f[10 + 29] << 8);
-            if (cmd == 31010 || cmd == 31011 || cmd == 31012)
+            if (cmd == 31010 || cmd == 31011 || cmd == 31012 || cmd == 31013)
             {
                 float p1, p2;
                 memcpy(&p1, f + 10, 4);
@@ -738,6 +738,8 @@ void MlinkEndpoint::ingress(const uint8_t *d, uint32_t n, uint32_t now)
                     localRateCmd = (int16_t)p1;
                 else if (cmd == 31011)
                     localLossCmd = (int8_t)(p1 < 0 ? 0 : p1 > 100 ? 100 : p1);
+                else if (cmd == 31013)
+                    localMrCmd = (int8_t)(p1 < 0 ? 0 : p1 > 2 ? 2 : p1);
                 else
                 {
                     localBurstPct = (int8_t)(p2 < 0 ? 0 : p2 > 100 ? 100 : p2);
@@ -761,7 +763,7 @@ void MlinkEndpoint::ingress(const uint8_t *d, uint32_t n, uint32_t now)
     });
 }
 
-uint16_t MlinkEndpoint::buildPacket(uint8_t *pkt, uint16_t maxLen, uint32_t now, uint8_t grantOut)
+uint16_t MlinkEndpoint::buildPacket(uint8_t *pkt, uint16_t maxLen, uint32_t now, uint8_t grantOut, uint8_t slot)
 {
     uint8_t cum;
     uint16_t bm;
@@ -774,16 +776,24 @@ uint16_t MlinkEndpoint::buildPacket(uint8_t *pkt, uint16_t maxLen, uint32_t now,
     st.dbgNextSeq = relTx.nextSeqNo();
     // bit 7: "I received your last packet" (confirms its stream versions as delta bases)
     // bit 6: "I missed a delta": the peer drops its bases and sends full copies
-    if (st.deltaMiss != lastMissSeen)
+    if (slot)
     {
-        lastMissSeen = st.deltaMiss;
-        deltaResetReq = true;
+        // B: no packet-level bits (the peer ignores them in B anyway), and A's pending confirmation stays pending
+        pkt[h++] = cum;
     }
-    pkt[h++] = cum | (rxSinceTx ? 0x80 : 0) | (deltaResetReq ? 0x40 : 0);
-    rxSinceTx = false;
-    deltaResetReq = false;
-    // only the packet built just before this one can be confirmed: anything still waiting was never acked
-    streams.onLastPacketAck(false);
+    else
+    {
+        if (st.deltaMiss != lastMissSeen)
+        {
+            lastMissSeen = st.deltaMiss;
+            deltaResetReq = true;
+        }
+        pkt[h++] = cum | (rxSinceTx ? 0x80 : 0) | (deltaResetReq ? 0x40 : 0);
+        rxSinceTx = false;
+        deltaResetReq = false;
+        // only the packet built just before this one can be confirmed: anything still waiting was never acked
+        streams.onLastPacketAck(false);
+    }
     pkt[h++] = bm & 0xFF;
     pkt[h++] = bm >> 8;
     if (!ground)
@@ -792,6 +802,18 @@ uint16_t MlinkEndpoint::buildPacket(uint8_t *pkt, uint16_t maxLen, uint32_t now,
         return h + 2; // header only; caller sized it
     uint16_t body = maxLen - h - 2, w = 0;
     uint8_t *b = pkt + h;
+    if (slot)
+    {
+        // B: retransmissions, then new reliable segments (no streams: their delta bases need A's ack bit)
+        relTx.maxSeg = pol.segMax ? (pol.segMax > 4 ? pol.segMax - 2 : 2) : MLINK_SEG_MAX;
+        if (relTx.maxSeg > MLINK_SEG_MAX)
+            relTx.maxSeg = MLINK_SEG_MAX;
+        if (pol.retxFirst)
+            w += relTx.fill(b + w, body - w, stamp, st, true);
+        w += relTx.fill(b + w, body - w, stamp, st);
+        st.pktTx++;
+        return h + w + 2;
+    }
     if (ctrlOutLen && body >= ctrlOutLen + 2u)
     {
         b[w++] = MLINK_CHUNK_CTRL;
@@ -870,28 +892,31 @@ void MlinkEndpoint::deliverRel()
     }
 }
 
-void MlinkEndpoint::onPacket(const uint8_t *pkt, uint16_t len, uint32_t now)
+void MlinkEndpoint::onPacket(const uint8_t *pkt, uint16_t len, uint32_t now, uint8_t slot)
 {
     (void)now;
     uint16_t h = peerExtHdr;
     if (!ground)
         lastGrant = pkt[h++];
     uint8_t cum = pkt[h++];
-    peerGotLast = cum & 0x80;
-    if (cum & 0x80)
-        st.dbgAckBits++;
-    streams.onLastPacketAck(cum & 0x80);
-#if !defined(MLINK_TEST_NO_DELTA_RESET)
-    if (cum & 0x40)
-#else
-    if (false)
-#endif
+    if (!slot)
     {
-        streams.resetBases();
-        st.deltaResets++;
+        peerGotLast = cum & 0x80;
+        if (cum & 0x80)
+            st.dbgAckBits++;
+        streams.onLastPacketAck(cum & 0x80);
+#if !defined(MLINK_TEST_NO_DELTA_RESET)
+        if (cum & 0x40)
+#else
+        if (false)
+#endif
+        {
+            streams.resetBases();
+            st.deltaResets++;
+        }
+        rxSinceTx = true; // "got your last" refers to A
     }
     cum &= 0x3F;
-    rxSinceTx = true;
     uint16_t bm = pkt[h] | (pkt[h + 1] << 8);
     h += 2;
     if (ground)

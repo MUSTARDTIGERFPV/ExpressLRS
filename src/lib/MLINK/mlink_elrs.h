@@ -9,6 +9,16 @@ extern bool OtaIsMlink;          // current air rate is an MLINK rate (explicit-
 extern MlinkEndpoint *mlinkEp;   // ground on TX, air on RX; nullptr until MlinkInit()
 
 void MlinkInit(bool isGround);
+// multi-radio mode (see mlink_elrs.cpp): Off / Redundancy (Gemini) / Speed (two packets per slot)
+#define MLINK_MR_OFF 0
+#define MLINK_MR_REDUNDANCY 1
+#define MLINK_MR_SPEED 2
+void MlinkMrInit(bool localDual);          // this end has two radios
+void MlinkMrSetPeerDual(bool peerDual);    // TX: the RX reports two radios
+uint8_t MlinkMrMode();                     // effective mode (Off unless both ends have two radios)
+uint8_t MlinkMrRequested();
+struct MlinkMrStats { uint8_t mode, requested; uint32_t txB, rxB; };
+MlinkMrStats MlinkMrStatsGet();
 // air parameters of the current rate, for per-length time on air (PFD normalisation)
 // tables for one MLINK rate (task context: float ToA); SetAirParams = prepare + select (rate setup)
 void MlinkPrepareRate(uint8_t rateIdx, uint8_t sf, uint8_t crLi, uint8_t preamble, uint8_t maxLen, uint32_t frameUs, uint32_t bwHz);
@@ -58,9 +68,10 @@ uint16_t MlinkSerialOut(uint8_t *d, uint16_t max);
 
 // radio side, from ISRs
 // TX: build an uplink. rcBlock = the 11-byte OTA8 RC block (byte 0 carries the packet type). Returns length.
-uint8_t MlinkBuildUplink(uint8_t *pkt, const uint8_t *rcBlock);
+// multi-radio speed: also builds packet B into pktB (same length) and sets *hasB; send A on the primary frequency
+uint8_t MlinkBuildUplink(uint8_t *pkt, const uint8_t *rcBlock, uint8_t *pktB = nullptr, bool *hasB = nullptr);
 // RX: build the downlink answer. linkStats4 = OTA_LinkStats_s. Returns length (never 13).
-uint8_t MlinkBuildDownlink(uint8_t *pkt, const uint8_t *linkStats4);
+uint8_t MlinkBuildDownlink(uint8_t *pkt, const uint8_t *linkStats4, uint8_t *pktB = nullptr, bool *hasB = nullptr);
 void MlinkOnPacket(const uint8_t *pkt, uint8_t len);
 uint32_t MlinkRelBacklog();
 // RX: flow gate toward the FC (queues RADIO_STATUS when due). rssi/remRssi as the stock RADIO_STATUS fills them

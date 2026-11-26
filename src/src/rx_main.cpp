@@ -229,6 +229,14 @@ static inline void checkGeminiMode()
 {
     if (isDualRadio())
     {
+#if defined(MLINK)
+        if (OtaIsMlink)
+        {
+            // MLINK: the TX's multi-radio mode decides (announced in every uplink), not our antenna setting
+            geminiMode = MlinkMrMode() != MLINK_MR_OFF;
+            return;
+        }
+#endif
         geminiMode = config.GetAntennaMode() || FHSSuseDualBand; // Force Gemini when in DualBand mode.  Whats the point of using a single frequency!
     }
 }
@@ -408,6 +416,7 @@ void SetRFLinkRate(uint8_t index, bool bindMode) // Set speed of RF link
     if (OtaIsMlink)
     {
         MlinkInit(false);
+        MlinkMrInit(isDualRadio());
         mlinkPrepareAll(ModParams);
     }
     // frame mode places the tick (downlink) per frame; other rates keep it mid-interval
@@ -456,8 +465,22 @@ static SX12XX_Radio_Number_t ICACHE_RAM_ATTR mlinkDownlinkRadio()
 }
 #endif
 
+#if defined(MLINK)
+static uint8_t mlinkSlotsGot = 0; // multi-radio speed: packet slots (A/B) received this frame
+#endif
+
 static void ICACHE_RAM_ATTR HandleFHSS()
 {
+#if defined(MLINK)
+    // MLINK: the TX's multi-radio mode (announced in every uplink) decides Gemini, not our antenna setting
+    if (OtaIsMlink && isDualRadio())
+    {
+        geminiMode = MlinkMrMode() != MLINK_MR_OFF;
+        Radio.KeepOtherRadioIrq = MlinkMrMode() == MLINK_MR_SPEED;
+    }
+    if (OtaIsMlink && !FHSSuseDualBand)
+        FreqCorrection_2 = FreqCorrection; // the gemini frequency uses the same (shared) correction
+#endif
     uint8_t modresultFHSS = OtaNonce % ExpressLRS_currAirRate_Modparams->FHSShopInterval;
 
     if ((ExpressLRS_currAirRate_Modparams->FHSShopInterval == 0) || InBindingMode || (modresultFHSS != 0) || (connectionState == disconnected))
@@ -675,6 +698,10 @@ bool ICACHE_RAM_ATTR HandleSendDataDl()
 
 int32_t ICACHE_RAM_ATTR HandleFreqCorr(bool value, SX12XX_Radio_Number_t radio)
 {
+#if defined(MLINK)
+    if (OtaIsMlink && !FHSSuseDualBand)
+        radio = SX12XX_Radio_1; // MLINK: one shared correction (see ProcessRFPacket); FreqCorrection_2 mirrors it
+#endif
     int32_t tempFC = FreqCorrection;
     if (radio == SX12XX_Radio_2)
     {
@@ -777,8 +804,11 @@ static void ICACHE_RAM_ATTR MlinkSendDownlinkFromTick()
         const int miss = (mlinkEp && !mlinkEp->gotSinceTx()) ? 1 : 0;
         const uint32_t dt = micros() - benchTockUs;
 #endif
-        const uint8_t mlen = MlinkBuildDownlink(mpkt, (uint8_t *)&ls);
+        WORD_ALIGNED_ATTR uint8_t mpktB[RXBuffSize];
+        bool hasB = false;
+        const uint8_t mlen = MlinkBuildDownlink(mpkt, (uint8_t *)&ls, isDualRadio() ? mpktB : nullptr, &hasB);
         SX12XX_Radio_Number_t r = mlinkDownlinkRadio();
+        const uint8_t mr = MlinkMrMode();
 #if defined(MLINK_BENCH_DL_RADIO)
         r = (SX12XX_Radio_Number_t)MLINK_BENCH_DL_RADIO; // bench: downlinks on one radio
 #endif
@@ -802,7 +832,18 @@ static void ICACHE_RAM_ATTR MlinkSendDownlinkFromTick()
         {
             Radio.TxLen = mlen;
             Radio.TxCr = MlinkPktCr();
-            Radio.TXnb(mpkt, false, mpkt, r);
+            if (r != SX12XX_Radio_NONE && hasB)
+            {
+                // speed: A on whichever radio holds the primary frequency this hop, B on the other
+                if (mlinkPrimaryRadio() == SX12XX_Radio_1)
+                    Radio.TXnb(mpkt, true, mpktB, SX12XX_Radio_All);
+                else
+                    Radio.TXnb(mpktB, true, mpkt, SX12XX_Radio_All);
+            }
+            else if (r != SX12XX_Radio_NONE && mr == MLINK_MR_REDUNDANCY && geminiMode)
+                Radio.TXnb(mpkt, false, mpkt, SX12XX_Radio_All); // redundancy: the same packet on both frequencies
+            else
+                Radio.TXnb(mpkt, false, mpkt, r);
         }
     }
     // a rate switch announced for the next frame: from the next alarm on the frame has the new length, the tables are
@@ -828,6 +869,7 @@ void ICACHE_RAM_ATTR HWtimerCallbackTick() // this is 180 out of phase with the 
         linkStats.uplink_Link_quality = uplinkLQ;
         LQCalc.inc();
         alreadyTLMresp = false;
+        mlinkSlotsGot = 0;
         MlinkSendDownlinkFromTick();
         return;
     }
@@ -1216,6 +1258,9 @@ static void ICACHE_RAM_ATTR updateSwitchModePendingFromOta(uint8_t newSwitchMode
     }
 }
 
+#if defined(BENCH_STATS)
+static volatile uint32_t benchSyncNonce, benchSyncFhss, benchSyncMm, benchSyncNonceRx, benchSyncNonceTx, benchSyncFhssRx, benchSyncFhssTx;
+#endif
 static bool ICACHE_RAM_ATTR ProcessRfPacket_SYNC(uint32_t const now, OTA_Sync_s const * const otaSync)
 {
     // Verify the first byte of the binding ID, which should always match
@@ -1261,7 +1306,13 @@ static bool ICACHE_RAM_ATTR ProcessRfPacket_SYNC(uint32_t const now, OTA_Sync_s 
         });
     }
 
+    // MLINK: Gemini follows the multi-radio mode in every uplink. Writing the TX's flag into our config here made a
+    // mode change a config change, and the loop drops the link to commit it.
+#if defined(MLINK)
+    if (isDualRadio() && !OtaIsMlink)
+#else
     if (isDualRadio())
+#endif
     {
         config.SetAntennaMode(otaSync->geminiMode);
     }
@@ -1285,6 +1336,14 @@ static bool ICACHE_RAM_ATTR ProcessRfPacket_SYNC(uint32_t const now, OTA_Sync_s 
     bool modelMatched = otaSync->UID5 == (UID[5] ^ modelXor);
     DBGVLN("MM %u=%u %d", otaSync->UID5, UID[5], modelMatched);
 
+#if defined(BENCH_STATS)
+    if (connectionState != disconnected)
+    {
+        if (OtaNonce != otaSync->nonce) { benchSyncNonce++; benchSyncNonceRx = OtaNonce; benchSyncNonceTx = otaSync->nonce; }
+        if (FHSSgetCurrIndex() != otaSync->fhssIndex) { benchSyncFhss++; benchSyncFhssRx = FHSSgetCurrIndex(); benchSyncFhssTx = otaSync->fhssIndex; }
+        if (connectionHasModelMatch != modelMatched) benchSyncMm++;
+    }
+#endif
     if (connectionState == disconnected
         || OtaNonce != otaSync->nonce
         || FHSSgetCurrIndex() != otaSync->fhssIndex
@@ -1387,6 +1446,7 @@ bool ICACHE_RAM_ATTR ProcessRFPacket(SX12xxDriverCommon::rx_status const status)
         Radio.hasSecondRadioGotData = false;
         if ((Radio.RXdataBuffer[0] & 0x03) == PACKET_TYPE_RCDATA)
             ProcessRfPacket_RC(otaPktPtr); // bytes 0..10 are an OTA8 RC block
+        mlinkSlotsGot |= (Radio.RXdataBuffer[0] & 0x10) ? 2 : 1;
         if (connectionState == connected)
             MlinkOnPacket(Radio.RXdataBuffer, Radio.RXdataLength);
     }
@@ -1432,12 +1492,38 @@ bool ICACHE_RAM_ATTR ProcessRFPacket(SX12xxDriverCommon::rx_status const status)
             Radio.SetPPMoffsetReg(tempFreqCorrection, secondRadio);
         }
     #else
-        HandleFreqCorr(Radio.GetFrequencyErrorbool(Radio.GetProcessingPacketRadio()), Radio.GetProcessingPacketRadio());
+        // FreqCorrection corrects the primary frequency, FreqCorrection_2 the gemini one (FHSS.h). In Gemini the radios
+        // swap frequencies every hop, so a radio's error must update the correction of the frequency it was tuned to,
+        // not "its" variable: otherwise half its measurements land on a correction they don't depend on and it
+        // random-walks to the limit (MLINK, explicit header + FEI: FreqCorrection_2 ran to -1008, the link never
+        // acquired). Stock implicit-header rates have no FEI, so they never hit this.
+        SX12XX_Radio_Number_t r1 = Radio.GetProcessingPacketRadio();
+        SX12XX_Radio_Number_t r2 = r1 == SX12XX_Radio_1 ? SX12XX_Radio_2 : SX12XX_Radio_1;
+        SX12XX_Radio_Number_t c1 = r1, c2 = r2;
+#if defined(MLINK)
+        if (OtaIsMlink && !FHSSuseDualBand)
+        {
+            // MLINK: one TX/RX oscillator offset (both radios of a board share a reference), one correction for both
+            // frequencies. Correct only from a radio that was tuned with FreqCorrection, i.e. one on the primary
+            // frequency (both radios when not in Gemini). The stock per-radio variables have no feedback here:
+            // outside Gemini radio 2 is tuned with FreqCorrection yet updated FreqCorrection_2, which random-walked
+            // to -1008 (~-200 kHz) and then broke the gemini frequency the moment Gemini came on.
+            const SX12XX_Radio_Number_t prim = geminiMode ? mlinkPrimaryRadio() : r1;
+            if (r1 == prim)
+                HandleFreqCorr(Radio.GetFrequencyErrorbool(r1), SX12XX_Radio_1);
+            else if (Radio.hasSecondRadioGotData)
+                HandleFreqCorr(Radio.GetFrequencyErrorbool(r2), SX12XX_Radio_1);
+            FreqCorrection_2 = FreqCorrection;
+        }
+        else
+#endif
+        {
+        HandleFreqCorr(Radio.GetFrequencyErrorbool(r1), c1);
 
         if (Radio.hasSecondRadioGotData)
         {
-            SX12XX_Radio_Number_t secondRadio = Radio.GetProcessingPacketRadio() == SX12XX_Radio_1 ? SX12XX_Radio_2 : SX12XX_Radio_1;
-            HandleFreqCorr(Radio.GetFrequencyErrorbool(secondRadio), secondRadio);
+            HandleFreqCorr(Radio.GetFrequencyErrorbool(r2), c2);
+        }
         }
     #endif
     }
@@ -1461,7 +1547,14 @@ bool ICACHE_RAM_ATTR RXdoneISR(SX12xxDriverCommon::rx_status const status)
     benchRxIrq++;
     benchRxLenHist[Radio.RXdataLength / 8 < 8 ? Radio.RXdataLength / 8 : 8]++;
 #endif
-    if (LQCalc.currentIsSet() && connectionState == connected)
+#if defined(MLINK)
+    // multi-radio speed: the other slot's packet (B after A or A after B) is new data, not a diversity copy
+    const bool mlinkOtherSlot = OtaIsMlink && MlinkMrMode() == MLINK_MR_SPEED && (Radio.RXdataBuffer[0] & 0x03) != PACKET_TYPE_SYNC &&
+                                !(mlinkSlotsGot & ((Radio.RXdataBuffer[0] & 0x10) ? 2 : 1));
+#else
+    const bool mlinkOtherSlot = false;
+#endif
+    if (LQCalc.currentIsSet() && connectionState == connected && !mlinkOtherSlot)
     {
 #if defined(BENCH_STATS)
         benchRxEarly++;
@@ -2407,6 +2500,8 @@ void loop()
             { const MlinkSwStats w = MlinkSwitchStats(); SERIAL_PROTOCOL_TX.printf("#RXW sched=%u ign=%u appl=%u pend=%d pn=%u nonce=%u\n", (unsigned)w.sched, (unsigned)w.ignored, (unsigned)w.applied, (int)w.pendRate, (unsigned)w.pendNonce, (unsigned)(OtaNonce & 0xFF)); }
             { SERIAL_PROTOCOL_TX.printf("#RXC c0 n=%u start=%u dur=%u len=%u c1 n=%u start=%u dur=%u len=%u c2 n=%u start=%u dur=%u len=%u c3 n=%u start=%u dur=%u len=%u\n", (unsigned)benchC4N[0], (unsigned)(benchC4N[0] ? benchC4Start[0] / benchC4N[0] : 0), (unsigned)(benchC4N[0] ? benchC4Dur[0] / benchC4N[0] : 0), (unsigned)(benchC4N[0] ? benchC4Len[0] / benchC4N[0] : 0), (unsigned)benchC4N[1], (unsigned)(benchC4N[1] ? benchC4Start[1] / benchC4N[1] : 0), (unsigned)(benchC4N[1] ? benchC4Dur[1] / benchC4N[1] : 0), (unsigned)(benchC4N[1] ? benchC4Len[1] / benchC4N[1] : 0), (unsigned)benchC4N[2], (unsigned)(benchC4N[2] ? benchC4Start[2] / benchC4N[2] : 0), (unsigned)(benchC4N[2] ? benchC4Dur[2] / benchC4N[2] : 0), (unsigned)(benchC4N[2] ? benchC4Len[2] / benchC4N[2] : 0), (unsigned)benchC4N[3], (unsigned)(benchC4N[3] ? benchC4Start[3] / benchC4N[3] : 0), (unsigned)(benchC4N[3] ? benchC4Dur[3] / benchC4N[3] : 0), (unsigned)(benchC4N[3] ? benchC4Len[3] / benchC4N[3] : 0)); }
             { SERIAL_PROTOCOL_TX.printf("#RXT ok n=%u avg=%u min=%u max=%u r2=%u | miss n=%u avg=%u min=%u max=%u r2=%u | done ok n=%u max=%u late=%u miss n=%u max=%u late=%u\n", (unsigned)benchTkN[0], (unsigned)(benchTkN[0] ? benchTkSum[0] / benchTkN[0] : 0), (unsigned)benchTkMin[0], (unsigned)benchTkMax[0], (unsigned)benchTkR2[0], (unsigned)benchTkN[1], (unsigned)(benchTkN[1] ? benchTkSum[1] / benchTkN[1] : 0), (unsigned)benchTkMin[1], (unsigned)benchTkMax[1], (unsigned)benchTkR2[1], (unsigned)benchDoneN[0], (unsigned)benchDoneMax[0], (unsigned)benchDoneLate[0], (unsigned)benchDoneN[1], (unsigned)benchDoneMax[1], (unsigned)benchDoneLate[1]); }
+            { SERIAL_PROTOCOL_TX.printf("#RXS nonce=%u (rx %u tx %u) fhss=%u (rx %u tx %u) mm=%u\n", (unsigned)benchSyncNonce, (unsigned)benchSyncNonceRx, (unsigned)benchSyncNonceTx, (unsigned)benchSyncFhss, (unsigned)benchSyncFhssRx, (unsigned)benchSyncFhssTx, (unsigned)benchSyncMm); }
+            { const MlinkMrStats m = MlinkMrStatsGet(); SERIAL_PROTOCOL_TX.printf("#MR mode=%u req=%u txB=%u rxB=%u gem=%u\n", (unsigned)m.mode, (unsigned)m.requested, (unsigned)m.txB, (unsigned)m.rxB, (unsigned)(geminiMode)); }
             { const MlinkPcrStats p = MlinkPcrStatsGet(); SERIAL_PROTOCOL_TX.printf("#RXP txPlain=%u txLi=%u rxPlain=%u rxLi=%u toLi=%u lp=%u ll=%u li=%d probe=%u rxB=%u fbL=%u sM=%u slotA=%u slotD=%u rcvA=%u rcvD=%u cls=%u,%u,%u,%u,%u,%u,%u,%u txDone=%u txCalls=%u txTo=%u fromRx=%u fromFs=%u fromStby=%u\n", (unsigned)p.txPlain, (unsigned)p.txLi, (unsigned)p.rxPlain, (unsigned)p.rxLi, (unsigned)p.toLi, (unsigned)p.lossPlainPm, (unsigned)p.lossLiPm, (int)p.li, (unsigned)p.probeMs, (unsigned)p.rxBytes, (unsigned)p.fbLost, (unsigned)p.sentMiss, (unsigned)benchDlSlot[0], (unsigned)benchDlSlot[1], (unsigned)benchDlSlot[2], (unsigned)benchDlSlot[3], (unsigned)benchDlCls[0], (unsigned)benchDlCls[1], (unsigned)benchDlCls[2], (unsigned)benchDlCls[3], (unsigned)benchDlCls[4], (unsigned)benchDlCls[5], (unsigned)benchDlCls[6], (unsigned)benchDlCls[7], (unsigned)benchRxTxDone, (unsigned)Radio.benchTxCalls, (unsigned)Radio.benchTxTimeout, (unsigned)Radio.benchTxFromMode[SX1280_MODE_RX_CONT], (unsigned)Radio.benchTxFromMode[SX1280_MODE_FS], (unsigned)Radio.benchTxFromMode[SX1280_MODE_STDBY_RC]); }
 #endif
             SERIAL_PROTOCOL_TX.printf("#RXH irq=%u early=%u len/8: %u %u %u %u %u %u %u %u %u nonce=%u fhss=%u\n", (unsigned)benchRxIrq, (unsigned)benchRxEarly,

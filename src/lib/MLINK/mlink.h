@@ -377,8 +377,12 @@ public:
     }
     // air side. Packet = [extHdr bytes owned by the caller (RC / link stats)] [MLINK header 4 B] [chunks] [CRC16 2 B, caller].
     // Air interface must strictly alternate (TDD): an ack in a received packet covers everything this end sent before it.
-    uint16_t buildPacket(uint8_t *pkt, uint16_t maxLen, uint32_t nowMs, uint8_t grantOut = 0);
-    void onPacket(const uint8_t *pkt, uint16_t len, uint32_t nowMs);
+    // slot: multi-radio "speed" mode sends two packets per frame, A (slot 0, primary frequency) and B (slot 1, second
+    // frequency). B carries reliable data and acks only: streams, control chunks and the packet-level ack bits (the
+    // "got your last" delta-base confirmation, the delta reset request) live in A, so a lost B can never confirm a
+    // delta base the peer does not have. Build A before B; the peer's ack covers both.
+    uint16_t buildPacket(uint8_t *pkt, uint16_t maxLen, uint32_t nowMs, uint8_t grantOut = 0, uint8_t slot = 0);
+    void onPacket(const uint8_t *pkt, uint16_t len, uint32_t nowMs, uint8_t slot = 0);
     uint32_t backlogBytes() const { return relTx.backlog() + streams.pendingBytes(); }
     uint32_t relBacklog() const { return relTx.backlog(); }
     uint32_t peerBacklog = 0; // from the last downlink header (ground only)
@@ -404,6 +408,8 @@ public:
     volatile int16_t localRateCmd = -2;
     // bench: command 31011 param1 = injected loss % (both directions, applied by the TX glue); -1 = none pending
     volatile int8_t localLossCmd = -1;
+    // command 31013 param1 = multi-radio mode for MLINK: 0 off, 1 redundancy, 2 speed; -1 = none pending
+    volatile int8_t localMrCmd = -1;
     // bench: command 31012 param1 = co-located burst length us, param2 = % of uplinks; -1 = none pending
     volatile int32_t localBurstUs = -1;
     volatile int8_t localBurstPct = -1;

@@ -202,6 +202,35 @@ static void ICACHE_RAM_ATTR pcrBeforeBuild(uint32_t nowMs)
 MlinkPcrStats MlinkPcrStatsGet() { return MlinkPcrStats{pcrTxPlain, pcrTxLi, pcrRxPlain, pcrRxLi, pcrToLi, pcrLp, pcrLl, pcrLi, pcrProbeMs, pcrRxBytes, pcrFbLost, pcrSentMiss}; }
 uint8_t ICACHE_RAM_ATTR MlinkPktCr() { return pcrLastPlain ? MLINK_PCR_CR : 0; }
 
+// ---------------- multi-radio mode ----------------
+// Off: one frequency (both radios receive it). Redundancy: every packet on both frequencies (Gemini). Speed: packet A
+// on the primary frequency, packet B on the second one, same slot (about twice the capacity). The TX decides and
+// announces its effective mode in every uplink (byte 0 bits 6..5); the RX follows from its next hop. In every mode
+// one radio at each end stays on the primary frequency, so a change (or a mismatch before connecting) never loses
+// the link. Both ends need two radios, otherwise the effective mode is Off.
+#ifndef MLINK_MR_DEFAULT
+#define MLINK_MR_DEFAULT MLINK_MR_REDUNDANCY
+#endif
+static volatile uint8_t mrReq = MLINK_MR_DEFAULT; // TX: requested; RX: as announced by the TX
+static volatile bool mrLocalDual = false, mrPeerDual = true;
+static volatile uint32_t mrRxB = 0, mrTxB = 0;   // B packets received / sent (bench)
+void MlinkMrInit(bool localDual) { mrLocalDual = localDual; }
+void MlinkMrSetPeerDual(bool peerDual) { mrPeerDual = peerDual; }
+uint8_t ICACHE_RAM_ATTR MlinkMrMode() { return (mrLocalDual && mrPeerDual && mrReq <= MLINK_MR_SPEED) ? mrReq : MLINK_MR_OFF; }
+uint8_t MlinkMrRequested() { return mrReq; }
+MlinkMrStats MlinkMrStatsGet() { return MlinkMrStats{MlinkMrMode(), mrReq, mrTxB, mrRxB}; }
+
+// pad two packets to the same length (END chunk + zeros after the shorter body): one TXnb sends both
+static uint16_t ICACHE_RAM_ATTR mrEqualize(uint8_t *a, uint16_t la, uint8_t *b, uint16_t lb)
+{
+    const uint16_t l = la > lb ? la : lb;
+    if (la < l)
+        memset(a + la - 2, 0, l - la + 2);
+    if (lb < l)
+        memset(b + lb - 2, 0, l - lb + 2);
+    return l;
+}
+
 void MlinkInit(bool isGround)
 {
     // the endpoint's windows/tables rely on zeroed state (as static objects get on the host): calloc + placement new
@@ -569,17 +598,29 @@ uint16_t MlinkSerialOut(uint8_t *d, uint16_t max)
     return n;
 }
 
-uint8_t ICACHE_RAM_ATTR MlinkBuildUplink(uint8_t *pkt, const uint8_t *rcBlock)
+uint8_t ICACHE_RAM_ATTR MlinkBuildUplink(uint8_t *pkt, const uint8_t *rcBlock, uint8_t *pktB, bool *hasB)
 {
+    if (hasB)
+        *hasB = false;
     if (!mlinkEp)
         return 0;
     memcpy(pkt, rcBlock, 11);
+    if (mlinkEp->localMrCmd >= 0)
+    {
+        mrReq = (uint8_t)mlinkEp->localMrCmd;
+        mlinkEp->localMrCmd = -1;
+    }
+    const uint8_t mr = MlinkMrMode();
+    const bool speed = mr == MLINK_MR_SPEED && pktB;
     MLINK_LOCK();
     // plan the next frame from the backlogs (same rule as mlsim): the uplink sized to what we have, capped at half
     // the airtime when the air side is busy too; the downlink gets the rest
     // a pending control chunk (rate switch announcement) needs room too: without it an idle uplink is sized to its
     // bare header and the announcement never goes out
-    const uint32_t own = mlinkEp->backlogBytes() + (mlinkEp->ctrlOutLen ? mlinkEp->ctrlOutLen + 2u : 0u), peer = mlinkEp->peerBacklog;
+    uint32_t own = mlinkEp->backlogBytes() + (mlinkEp->ctrlOutLen ? mlinkEp->ctrlOutLen + 2u : 0u);
+    const uint32_t peer = mlinkEp->peerBacklog;
+    if (speed)
+        own = (own + 1) / 2; // two packets per frame
     // per-packet CR: lengths below are in this packet's CR; grants stay in configured-CR lengths (airtime)
     pcrBeforeBuild(millis());
     const bool plain = pcrPlainNext();
@@ -602,15 +643,21 @@ uint8_t ICACHE_RAM_ATTR MlinkBuildUplink(uint8_t *pkt, const uint8_t *rcBlock)
     const uint16_t room = plain ? cur->plainFit[cur->upMaxFor[txCurGrant]] : cur->upMaxFor[txCurGrant];
     uint16_t len = mlinkEp->buildPacket(pkt, room, millis(), gNext);
     pcrLastPlain = plain;
+    // byte 0 is the OTA8 type + crcHigh; MLINK has its own CRC16, so crcHigh carries: bit 7 plain CR, bits 6..5
+    // multi-radio mode, bit 4 slot B
+    pkt[0] = (pkt[0] & 0x0F) | (plain ? 0x80 : 0) | (uint8_t)(mr << 5);
     if (plain)
-    {
-        pkt[0] |= 0x80; // OTA8 crcHigh bit: unused in MLINK packets (own CRC16)
         pcrTxPlain++;
-    }
     else
-    {
-        pkt[0] &= 0x7F;
         pcrTxLi++;
+    uint16_t lenB = 0;
+    if (speed)
+    {
+        memcpy(pktB, rcBlock, 11);
+        lenB = mlinkEp->buildPacket(pktB, room, millis(), gNext, 1);
+        pktB[0] = (pktB[0] & 0x0F) | (plain ? 0x80 : 0) | (uint8_t)(mr << 5) | 0x10;
+        len = mrEqualize(pkt, len, pktB, lenB);
+        mrTxB++;
     }
 #if defined(MLINK_BENCH_PADUP)
     {
@@ -627,13 +674,22 @@ uint8_t ICACHE_RAM_ATTR MlinkBuildUplink(uint8_t *pkt, const uint8_t *rcBlock)
     txCurGrant = gNext;
     MLINK_UNLOCK();
     MlinkCrcSet(pkt, len);
+    if (speed)
+    {
+        MlinkCrcSet(pktB, len);
+        if (hasB)
+            *hasB = true;
+    }
     return (uint8_t)len;
 }
 
-uint8_t ICACHE_RAM_ATTR MlinkBuildDownlink(uint8_t *pkt, const uint8_t *linkStats4)
+uint8_t ICACHE_RAM_ATTR MlinkBuildDownlink(uint8_t *pkt, const uint8_t *linkStats4, uint8_t *pktB, bool *hasB)
 {
+    if (hasB)
+        *hasB = false;
     if (!mlinkEp)
         return 0;
+    const bool speed = MlinkMrMode() == MLINK_MR_SPEED && pktB;
     pcrBeforeBuild(millis());
     const bool plain = pcrPlainNext();
     pcrLastPlain = plain;
@@ -656,6 +712,14 @@ uint8_t ICACHE_RAM_ATTR MlinkBuildDownlink(uint8_t *pkt, const uint8_t *linkStat
         pcrSentMiss++;
     const uint16_t room = plain ? cur->plainFit[slot] : slot;
     uint16_t len = mlinkEp->buildPacket(pkt, room, millis());
+    if (speed)
+    {
+        pktB[0] = (pkt[0] & 0xDF) | 0x10; // same flags, slot B (no bench tag)
+        memcpy(pktB + 1, linkStats4, 4);
+        const uint16_t lenB = mlinkEp->buildPacket(pktB, room, millis(), 0, 1);
+        len = mrEqualize(pkt, len, pktB, lenB);
+        mrTxB++;
+    }
     MLINK_UNLOCK();
 #if defined(MLINK_BENCH_PADDN)
     if (len < room)
@@ -669,9 +733,17 @@ uint8_t ICACHE_RAM_ATTR MlinkBuildDownlink(uint8_t *pkt, const uint8_t *linkStat
     {
         // 13 B means "standard ELRS packet" on the air; pad with an END chunk
         pkt[len - 2] = MLINK_CHUNK_END;
+        if (speed)
+            pktB[len - 2] = MLINK_CHUNK_END;
         len++;
     }
     MlinkCrcSet(pkt, len);
+    if (speed)
+    {
+        MlinkCrcSet(pktB, len);
+        if (hasB)
+            *hasB = true;
+    }
     return (uint8_t)len;
 }
 
@@ -680,12 +752,21 @@ void ICACHE_RAM_ATTR MlinkOnPacket(const uint8_t *pkt, uint8_t len)
     if (!mlinkEp)
         return;
     const uint32_t now = millis();
+    const uint8_t slot = (pkt[0] & 0x10) ? 1 : 0; // multi-radio speed: packet B
+    if (slot)
+        mrRxB++;
+    if (!mlinkEp->isGround())
+    {
+        const uint8_t m = (pkt[0] >> 5) & 3; // the TX's effective multi-radio mode
+        if (m <= MLINK_MR_SPEED)
+            mrReq = m;
+    }
     // plain-CR flag: uplink byte 0 bit 7, downlink byte 0 bit 6
     pcrRxBytes += len;
 #if defined(BENCH_STATS)
-    if (mlinkEp->isGround())
+    if (mlinkEp->isGround() && !slot)
         benchDlSlot[(pkt[0] & 0x20) ? 3 : 2]++; // TX: downlinks received by slot kind
-    if (mlinkEp->isGround())
+    if (mlinkEp->isGround() && !slot)
         benchDlCls[4 + ((pkt[mlinkEp->peerExtHdr] & 0x80) ? 2 : 0) + ((pkt[0] & 0x20) ? 1 : 0)]++;
 #endif
     if (pkt[0] & (mlinkEp->isGround() ? 0x40 : 0x80))
@@ -693,10 +774,13 @@ void ICACHE_RAM_ATTR MlinkOnPacket(const uint8_t *pkt, uint8_t len)
     else
         pcrRxLi++;
     MLINK_LOCK();
-    mlinkEp->onPacket(pkt, len, now);
-    pcrFeedback(mlinkEp->peerGotLast, now);
-    pcrAwait = false;
-    pcrHeard = true;
+    mlinkEp->onPacket(pkt, len, now, slot);
+    if (!slot)
+    {
+        pcrFeedback(mlinkEp->peerGotLast, now);
+        pcrAwait = false;
+        pcrHeard = true;
+    }
     if (!mlinkEp->isGround())
     {
         rxAnnGrant = mlinkEp->lastGrant; // the grant for the next frame

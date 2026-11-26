@@ -252,6 +252,11 @@ void ICACHE_RAM_ATTR SX1280Driver::CommitOutputPower()
 
     pwrCurrent = pwrPending;
     pwrPending = PWRPENDING_NONE;
+#if defined(MLINK_BENCH_PWR_RAW)
+    // bench: cap the output power (raw 0..31 = -18..+13 dBm), e.g. to rule out front-end blocking at short range
+    if (pwrCurrent > MLINK_BENCH_PWR_RAW)
+        pwrCurrent = MLINK_BENCH_PWR_RAW;
+#endif
     uint8_t buf[2] = { pwrCurrent, (uint8_t)SX1280_RADIO_RAMP_04_US };
     hal.WriteCommand(SX1280_RADIO_SET_TXPARAMS, buf, sizeof(buf), SX12XX_Radio_All);
 }
@@ -816,7 +821,8 @@ void ICACHE_RAM_ATTR SX1280Driver::IsrCallback(SX12XX_Radio_Number_t radioNumber
     {
         if (instance->RXnbISR(irqStatus, radioNumber))
         {
-            irqClearRadio = SX12XX_Radio_All; // Packet received so clear all radios and dont spend extra time retrieving data.
+            if (!instance->KeepOtherRadioIrq)
+                irqClearRadio = SX12XX_Radio_All; // Packet received so clear all radios and dont spend extra time retrieving data.
         }
 #if defined(DEBUG_RCVR_SIGNAL_STATS)
         else
