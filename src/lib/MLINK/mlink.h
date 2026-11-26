@@ -35,6 +35,9 @@
 #endif
 #define MLINK_STREAM_REC_MAX 96 // longer telemetry records go on the reliable lane
 #define MLINK_REL_TX_BUF 4096     // priority lane: commands, missions, STATUSTEXT
+#ifndef MLINK_FLOW_HEADROOM
+#define MLINK_FLOW_HEADROOM 24576 // bulk-lane bytes kept free above the flow-gate close point (~0.5 s at 460800)
+#endif
 #ifndef MLINK_REL_TX_BUF_LO
 #define MLINK_REL_TX_BUF_LO 61440 // bulk lane: a whole ArduPilot param list (~40 KB compact) with room to spare
 #endif
@@ -361,10 +364,12 @@ public:
         // stream tables by direction: we send our side's streams and receive the peer's
         streams.init(isGround ? MLINK_SLOTS_GND : MLINK_SLOTS_AIR);
         streamRx.init(isGround ? MLINK_SLOTS_AIR : MLINK_SLOTS_GND);
-        // flow gate thresholds follow what the heap gave us: close at 3/4, reopen at 1/2
+        // flow gate thresholds follow what the heap gave us. The FC keeps sending for a while after the gate closes
+        // (its UART tx buffer plus its reaction time; SITL measured 10-15 KB at 460800), so keep MLINK_FLOW_HEADROOM
+        // free above the close point; reopen two thirds of the way down. Small lanes fall back to 3/4 and 1/2.
         const uint32_t cap = relTx.allocBulk();
-        pol.flowHi = cap * 3 / 4;
-        pol.flowLo = cap / 2;
+        pol.flowHi = cap >= 2 * MLINK_FLOW_HEADROOM ? cap - MLINK_FLOW_HEADROOM : cap * 3 / 4;
+        pol.flowLo = cap >= 2 * MLINK_FLOW_HEADROOM ? pol.flowHi * 2 / 3 : cap / 2;
     }
     // serial side
     void ingress(const uint8_t *d, uint32_t n, uint32_t nowMs);

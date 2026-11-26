@@ -974,13 +974,18 @@ void MlinkEndpoint::onPacket(const uint8_t *pkt, uint16_t len, uint32_t now, uin
 // ---------------- flow gate toward the FC (air side) ----------------
 void MlinkEndpoint::flowTick(uint32_t now)
 {
-    if (ground || !pol.flowGate || (int32_t)(now - flowNext) < 0)
+    if (ground || !pol.flowGate)
         return;
+    // the threshold is checked on every call: at 460800 baud the FC can push ~46 KB/s, so a once-a-second check
+    // lets a single FTP burst overrun the bulk lane before the gate closes. A state change reports at once.
     const uint32_t bl = relTx.backlog();
+    const bool wasClosed = flowClosed;
     if (bl > pol.flowHi)
         flowClosed = true;
     else if (bl < pol.flowLo)
         flowClosed = false;
+    if (flowClosed == wasClosed && (int32_t)(now - flowNext) < 0)
+        return;
     uint8_t txbuf;
     if (flowClosed) { txbuf = 30; flowNext = now + 1000; }
     else if (flowSlowMs) { txbuf = 93; flowNext = now + 100; }
