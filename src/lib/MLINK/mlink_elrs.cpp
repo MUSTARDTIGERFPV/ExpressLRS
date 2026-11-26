@@ -598,6 +598,11 @@ uint16_t MlinkSerialOut(uint8_t *d, uint16_t max)
     return n;
 }
 
+// TX: while nobody answers, send short uplinks (RC + header + control): a tentative RX that is still tens of ms
+// off locks on whole packets, and a long data uplink only ever reaches it cut off (CRC fail, no correction).
+static volatile bool txQuiet = false;
+void MlinkTxSetQuiet(bool quiet) { txQuiet = quiet; }
+
 uint8_t ICACHE_RAM_ATTR MlinkBuildUplink(uint8_t *pkt, const uint8_t *rcBlock, uint8_t *pktB, bool *hasB)
 {
     if (hasB)
@@ -617,7 +622,7 @@ uint8_t ICACHE_RAM_ATTR MlinkBuildUplink(uint8_t *pkt, const uint8_t *rcBlock, u
     // the airtime when the air side is busy too; the downlink gets the rest
     // a pending control chunk (rate switch announcement) needs room too: without it an idle uplink is sized to its
     // bare header and the announcement never goes out
-    uint32_t own = mlinkEp->backlogBytes() + (mlinkEp->ctrlOutLen ? mlinkEp->ctrlOutLen + 2u : 0u);
+    uint32_t own = (txQuiet ? 0u : mlinkEp->backlogBytes()) + (mlinkEp->ctrlOutLen ? mlinkEp->ctrlOutLen + 2u : 0u);
     const uint32_t peer = mlinkEp->peerBacklog;
     if (speed)
         own = (own + 1) / 2; // two packets per frame
@@ -640,7 +645,9 @@ uint8_t ICACHE_RAM_ATTR MlinkBuildUplink(uint8_t *pkt, const uint8_t *rcBlock, u
 #endif
     const uint8_t gNext = cur->grantFor[plain ? cur->liEq[upNext] : upNext];
     // this frame's uplink must fit the grant announced last frame
-    const uint16_t room = plain ? cur->plainFit[cur->upMaxFor[txCurGrant]] : cur->upMaxFor[txCurGrant];
+    uint16_t room = plain ? cur->plainFit[cur->upMaxFor[txCurGrant]] : cur->upMaxFor[txCurGrant];
+    if (txQuiet && room > upNext)
+        room = (uint16_t)upNext;
     uint16_t len = mlinkEp->buildPacket(pkt, room, millis(), gNext);
     pcrLastPlain = plain;
     // byte 0 is the OTA8 type + crcHigh; MLINK has its own CRC16, so crcHigh carries: bit 7 plain CR, bits 6..5

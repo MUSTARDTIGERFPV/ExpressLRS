@@ -318,6 +318,12 @@ void ICACHE_RAM_ATTR getRFlinkInfo()
     #endif
 }
 
+#if defined(BENCH_STATS)
+volatile uint32_t benchLost[10], benchLostLast;
+#define BENCH_LOST(n) do { benchLost[n]++; benchLostLast = n; } while (0)
+#else
+#define BENCH_LOST(n) do {} while (0)
+#endif
 #if defined(MLINK)
 static uint32_t mlinkBwHz(uint8_t bw)
 {
@@ -329,6 +335,16 @@ static bool isMlinkRate(uint8_t idx)
 {
     const expresslrs_mod_settings_s *m = get_elrs_airRateConfig(idx);
     return m && m->PayloadLength > 13 && RadioBandMod::isB2G4(m->radio_type) && !RadioBandMod::isFLRC(m->radio_type);
+}
+
+// the most robust MLINK rung: where RX and TX meet after a loss (the RX parks there and never searches)
+static uint8_t mlinkRendezvousRate()
+{
+    uint8_t best = 0xFF;
+    for (uint8_t i = 0; i < RATE_MAX; i++)
+        if (isMlinkRate(i) && (best == 0xFF || get_elrs_RFperfParams(i)->RXsensitivity < get_elrs_RFperfParams(best)->RXsensitivity))
+            best = i;
+    return best;
 }
 
 // tables for every MLINK rate (task context), then select this one
@@ -748,6 +764,24 @@ void ICACHE_RAM_ATTR updatePhaseLock()
     if (connectionState != disconnected && PFDloop.hasResult())
     {
         int32_t RawOffset = PFDloop.calcResult();
+#if defined(MLINK)
+        // No wrapping: after a SYNC the timer starts with an immediate tock that already counts as the SYNC frame's end
+        // (nonce, hop), so the true error is 'early by frame - ToA(SYNC)', up to ~120 ms at M150. Wrapping that to
+        // the short way (-30 ms) moves the tock into the previous frame: one hop behind the TX for good (seen after a
+        // fade, where the TX's short 16 B SYNC gives the largest error). Stepping forward a quarter frame per packet
+        // is safe: an early tock only means we listen early.
+#endif
+#if defined(MLINK)
+        // MLINK frames are slow (6.7/s at M150): the filters would take ~100 frames to forget the initial phase
+        // error (tens of ms) after the timer has already pulled in. Restart them once two raw errors in a row are
+        // small, so the connect test sees the lock as soon as it is real.
+        if (OtaIsMlink && connectionState == tentative && abs(RawOffset) < 500 && abs(PfdPrevRawOffset) < 500 &&
+            (abs(LPF_Offset.value()) > 500 || abs(LPF_OffsetDx.value()) > 10))
+        {
+            LPF_Offset.init(RawOffset);
+            LPF_OffsetDx.init(RawOffset - PfdPrevRawOffset);
+        }
+#endif
         int32_t Offset = LPF_Offset.update(RawOffset);
         int32_t OffsetDx = LPF_OffsetDx.update(RawOffset - PfdPrevRawOffset);
         PfdPrevRawOffset = RawOffset;
@@ -770,6 +804,14 @@ void ICACHE_RAM_ATTR updatePhaseLock()
 
         if (connectionState != connected)
         {
+#if defined(MLINK)
+            // MLINK: one packet per frame (150 ms at M150). A large negative error means our tock (hop) is late, after
+            // the next uplink's start: halving it left a residual that kept us deaf (no more packets to correct with,
+            // the lock died). Take those whole; keep halving otherwise (a full step on every measurement overshoots).
+            if (OtaIsMlink && RawOffset < -2000)
+                hwTimer::phaseShift(RawOffset);
+            else
+#endif
             hwTimer::phaseShift(RawOffset >> 1);
         }
         else
@@ -1260,12 +1302,21 @@ static void ICACHE_RAM_ATTR updateSwitchModePendingFromOta(uint8_t newSwitchMode
 
 #if defined(BENCH_STATS)
 static volatile uint32_t benchSyncNonce, benchSyncFhss, benchSyncMm, benchSyncNonceRx, benchSyncNonceTx, benchSyncFhssRx, benchSyncFhssTx;
+static volatile uint32_t benchSyncIn, benchSyncUid, benchSyncRate, benchSyncTent, benchSyncLastRate, benchSyncLastState;
 #endif
 static bool ICACHE_RAM_ATTR ProcessRfPacket_SYNC(uint32_t const now, OTA_Sync_s const * const otaSync)
 {
+#if defined(BENCH_STATS)
+    benchSyncIn++; benchSyncLastRate = otaSync->rfRateEnum; benchSyncLastState = connectionState;
+#endif
     // Verify the first byte of the binding ID, which should always match
     if (otaSync->UID4 != UID[4])
+    {
+#if defined(BENCH_STATS)
+        benchSyncUid++;
+#endif
         return false;
+    }
 
     // The third byte will be XORed with inverse of the ModelId if ModelMatch is on
     // Only require the first 18 bits of the UID to match to establish a connection
@@ -1281,6 +1332,9 @@ static bool ICACHE_RAM_ATTR ProcessRfPacket_SYNC(uint32_t const now, OTA_Sync_s 
         || !isSupportedRFRate(proposedRateIdx))
     {
         DBGLN("Unsupported rate %u", proposedRateEnum);
+#if defined(BENCH_STATS)
+        benchSyncRate++;
+#endif
         return false;
     }
 
@@ -1352,6 +1406,9 @@ static bool ICACHE_RAM_ATTR ProcessRfPacket_SYNC(uint32_t const now, OTA_Sync_s 
         //DBGLN("\r\n%ux%ux%u", OtaNonce, otaSync->nonce, otaSync->fhssIndex);
         FHSSsetCurrIndex(otaSync->fhssIndex);
         OtaNonce = otaSync->nonce;
+#if defined(BENCH_STATS)
+        benchSyncTent++;
+#endif
         TentativeConnection(now);
         // connectionHasModelMatch must come after TentativeConnection, which resets it
         connectionHasModelMatch = modelMatched;
@@ -2010,6 +2067,10 @@ static void setupRadio()
         }
         scanIndex = (scanIndex + 1) % RATE_MAX;
     }
+#if defined(MLINK)
+    if (config.GetSerialProtocol() == PROTOCOL_MAVLINK && mlinkRendezvousRate() != 0xFF)
+        scanIndex = mlinkRendezvousRate(); // start where the TX starts
+#endif
     SetRFLinkRate(scanIndex, false);
     // Start slow on the selected rate to give it the best chance
     // to connect before beginning rate cycling
@@ -2037,6 +2098,21 @@ static void cycleRfMode(unsigned long now)
     if (connectionState == connected || connectionState == wifiUpdate || InBindingMode)
         return;
 
+#if defined(MLINK)
+    // a MAVLink RX does not search: it waits on the rendezvous rung, where the TX comes after its grace period
+    if (config.GetSerialProtocol() == PROTOCOL_MAVLINK && mlinkRendezvousRate() != 0xFF)
+    {
+        const uint8_t rdv = mlinkRendezvousRate();
+        if (connectionState == disconnected && ExpressLRS_currAirRate_Modparams->index != rdv)
+        {
+            SetRFLinkRate(rdv, false);
+            Radio.RXnb();
+            LastSyncPacket = now;
+            RFmodeLastCycled = now;
+        }
+        return;
+    }
+#endif
     // Actually cycle the RF mode if not LOCK_ON_FIRST_CONNECTION
     uint32_t cycleMult = RFmodeCycleMultiplier;
 #if defined(MLINK)
@@ -2132,6 +2208,7 @@ static void ExitBindingMode()
     scanIndex = RATE_MAX;
     RFmodeLastCycled = 0;
     LockRFmode = false;
+    BENCH_LOST(1);
     LostConnection(false);
 
     // Do this last as LostConnection() will wait for a tock that never comes
@@ -2194,6 +2271,7 @@ static void updateBindingMode(unsigned long now)
         BindingModeRequest = false;
         if (connectionState == connected)
         {
+            BENCH_LOST(2);
             LostConnection(false);
             // Skip entering bind mode if on loan. This comes from an OTA request
             // and the model is assumed to be inaccessible, do not want the receiver
@@ -2353,6 +2431,7 @@ static void CheckConfigChangePending()
 {
     if (config.IsModified() && !InBindingMode && connectionState < NO_CONFIG_SAVE_STATES)
     {
+        BENCH_LOST(3);
         LostConnection(false);
         uint32_t changes = config.Commit();
         devicesTriggerEvent(changes);
@@ -2510,7 +2589,7 @@ void loop()
             { const MlinkSwStats w = MlinkSwitchStats(); SERIAL_PROTOCOL_TX.printf("#RXW sched=%u ign=%u appl=%u pend=%d pn=%u nonce=%u\n", (unsigned)w.sched, (unsigned)w.ignored, (unsigned)w.applied, (int)w.pendRate, (unsigned)w.pendNonce, (unsigned)(OtaNonce & 0xFF)); }
             { SERIAL_PROTOCOL_TX.printf("#RXC c0 n=%u start=%u dur=%u len=%u c1 n=%u start=%u dur=%u len=%u c2 n=%u start=%u dur=%u len=%u c3 n=%u start=%u dur=%u len=%u\n", (unsigned)benchC4N[0], (unsigned)(benchC4N[0] ? benchC4Start[0] / benchC4N[0] : 0), (unsigned)(benchC4N[0] ? benchC4Dur[0] / benchC4N[0] : 0), (unsigned)(benchC4N[0] ? benchC4Len[0] / benchC4N[0] : 0), (unsigned)benchC4N[1], (unsigned)(benchC4N[1] ? benchC4Start[1] / benchC4N[1] : 0), (unsigned)(benchC4N[1] ? benchC4Dur[1] / benchC4N[1] : 0), (unsigned)(benchC4N[1] ? benchC4Len[1] / benchC4N[1] : 0), (unsigned)benchC4N[2], (unsigned)(benchC4N[2] ? benchC4Start[2] / benchC4N[2] : 0), (unsigned)(benchC4N[2] ? benchC4Dur[2] / benchC4N[2] : 0), (unsigned)(benchC4N[2] ? benchC4Len[2] / benchC4N[2] : 0), (unsigned)benchC4N[3], (unsigned)(benchC4N[3] ? benchC4Start[3] / benchC4N[3] : 0), (unsigned)(benchC4N[3] ? benchC4Dur[3] / benchC4N[3] : 0), (unsigned)(benchC4N[3] ? benchC4Len[3] / benchC4N[3] : 0)); }
             { SERIAL_PROTOCOL_TX.printf("#RXT ok n=%u avg=%u min=%u max=%u r2=%u | miss n=%u avg=%u min=%u max=%u r2=%u | done ok n=%u max=%u late=%u miss n=%u max=%u late=%u\n", (unsigned)benchTkN[0], (unsigned)(benchTkN[0] ? benchTkSum[0] / benchTkN[0] : 0), (unsigned)benchTkMin[0], (unsigned)benchTkMax[0], (unsigned)benchTkR2[0], (unsigned)benchTkN[1], (unsigned)(benchTkN[1] ? benchTkSum[1] / benchTkN[1] : 0), (unsigned)benchTkMin[1], (unsigned)benchTkMax[1], (unsigned)benchTkR2[1], (unsigned)benchDoneN[0], (unsigned)benchDoneMax[0], (unsigned)benchDoneLate[0], (unsigned)benchDoneN[1], (unsigned)benchDoneMax[1], (unsigned)benchDoneLate[1]); }
-            { SERIAL_PROTOCOL_TX.printf("#RXS nonce=%u (rx %u tx %u) fhss=%u (rx %u tx %u) mm=%u\n", (unsigned)benchSyncNonce, (unsigned)benchSyncNonceRx, (unsigned)benchSyncNonceTx, (unsigned)benchSyncFhss, (unsigned)benchSyncFhssRx, (unsigned)benchSyncFhssTx, (unsigned)benchSyncMm); }
+            { SERIAL_PROTOCOL_TX.printf("#RXS nonce=%u (rx %u tx %u) fhss=%u (rx %u tx %u) mm=%u in=%u uid=%u rate=%u tent=%u lastRate=%u lastCs=%u lost=%u,%u,%u,%u,%u,%u,%u last=%u\n", (unsigned)benchSyncNonce, (unsigned)benchSyncNonceRx, (unsigned)benchSyncNonceTx, (unsigned)benchSyncFhss, (unsigned)benchSyncFhssRx, (unsigned)benchSyncFhssTx, (unsigned)benchSyncMm, (unsigned)benchSyncIn, (unsigned)benchSyncUid, (unsigned)benchSyncRate, (unsigned)benchSyncTent, (unsigned)benchSyncLastRate, (unsigned)benchSyncLastState, (unsigned)benchLost[1], (unsigned)benchLost[2], (unsigned)benchLost[3], (unsigned)benchLost[4], (unsigned)benchLost[5], (unsigned)benchLost[6], (unsigned)benchLost[7], (unsigned)benchLostLast); }
             { const MlinkMrStats m = MlinkMrStatsGet(); SERIAL_PROTOCOL_TX.printf("#MR mode=%u req=%u txB=%u rxB=%u gem=%u\n", (unsigned)m.mode, (unsigned)m.requested, (unsigned)m.txB, (unsigned)m.rxB, (unsigned)(geminiMode)); }
             { const MlinkPcrStats p = MlinkPcrStatsGet(); SERIAL_PROTOCOL_TX.printf("#RXP txPlain=%u txLi=%u rxPlain=%u rxLi=%u toLi=%u lp=%u ll=%u li=%d probe=%u rxB=%u fbL=%u sM=%u slotA=%u slotD=%u rcvA=%u rcvD=%u cls=%u,%u,%u,%u,%u,%u,%u,%u txDone=%u txCalls=%u txTo=%u fromRx=%u fromFs=%u fromStby=%u\n", (unsigned)p.txPlain, (unsigned)p.txLi, (unsigned)p.rxPlain, (unsigned)p.rxLi, (unsigned)p.toLi, (unsigned)p.lossPlainPm, (unsigned)p.lossLiPm, (int)p.li, (unsigned)p.probeMs, (unsigned)p.rxBytes, (unsigned)p.fbLost, (unsigned)p.sentMiss, (unsigned)benchDlSlot[0], (unsigned)benchDlSlot[1], (unsigned)benchDlSlot[2], (unsigned)benchDlSlot[3], (unsigned)benchDlCls[0], (unsigned)benchDlCls[1], (unsigned)benchDlCls[2], (unsigned)benchDlCls[3], (unsigned)benchDlCls[4], (unsigned)benchDlCls[5], (unsigned)benchDlCls[6], (unsigned)benchDlCls[7], (unsigned)benchRxTxDone, (unsigned)Radio.benchTxCalls, (unsigned)Radio.benchTxTimeout, (unsigned)Radio.benchTxFromMode[SX1280_MODE_RX_CONT], (unsigned)Radio.benchTxFromMode[SX1280_MODE_FS], (unsigned)Radio.benchTxFromMode[SX1280_MODE_STDBY_RC]); }
 #endif
@@ -2545,14 +2624,32 @@ void loop()
     if ((connectionState != disconnected) && (ExpressLRS_currAirRate_Modparams->index != ExpressLRS_nextAirRateIndex)) // forced change
     {
         DBGLN("Req air rate change %u->%u", ExpressLRS_currAirRate_Modparams->index, ExpressLRS_nextAirRateIndex);
+        BENCH_LOST(4);
         LostConnection(true);
         LastSyncPacket = now;           // reset this variable to stop rf mode switching and add extra time
         RFmodeLastCycled = now;         // reset this variable to stop rf mode switching and add extra time
     }
 
-    if (connectionState == tentative && (now - LastSyncPacket > ExpressLRS_currAirRate_RFperfParams->RxLockTimeoutMs))
+    uint32_t rxLockTimeoutMs = ExpressLRS_currAirRate_RFperfParams->RxLockTimeoutMs;
+#if defined(MLINK)
+    // the next SYNC only comes with the next pass over the sync channel (12 s at M150): wait at least one FHSS cycle
+    if (OtaIsMlink && rxLockTimeoutMs < cycleInterval + 1000)
+        rxLockTimeoutMs = cycleInterval + 1000;
+#endif
+#if defined(MLINK)
+    // tentative but nothing heard for 2 s: the TX went back to its sync start (it re-arms while it hears nobody), so
+    // this lock is dead. Park on the sync channel again rather than wait out the full lock timeout.
+    // signed: both stamps are written by the radio ISR and can be newer than this loop's `now` (unsigned, a packet
+    // landing after `now` was read looks 49 days old and aborts a lock that is fine)
+    if (OtaIsMlink && connectionState == tentative && (int32_t)(now - LastValidPacket) > 2000 &&
+        (int32_t)(now - LastSyncPacket) > 2000)
+        rxLockTimeoutMs = 0;
+#endif
+    // signed for the same reason (a SYNC from the ISR after `now` was read made this abort at once)
+    if (connectionState == tentative && ((int32_t)(now - LastSyncPacket) > (int32_t)rxLockTimeoutMs))
     {
         DBGLN("Bad sync, aborting");
+        BENCH_LOST(5);
         LostConnection(true);
         RFmodeLastCycled = now;
         LastSyncPacket = now;
@@ -2564,14 +2661,27 @@ void loop()
     if ((connectionState == connected) && ((int32_t)ExpressLRS_currAirRate_RFperfParams->DisconnectTimeoutMs < (int32_t)(now - localLastValidPacket))) // check if we lost conn.
     {
 #if defined(MLINK)
-        // rendezvous: the TX goes back to its start rate after a link loss; look there first
-        if (OtaIsMlink && isMlinkRate(config.GetRateInitialIdx()))
-            ExpressLRS_nextAirRateIndex = config.GetRateInitialIdx();
+        // rendezvous: past the grace period (this rung's DisconnectTimeoutMs) the TX meets us on the robust rung
+        if (OtaIsMlink && mlinkRendezvousRate() != 0xFF)
+            ExpressLRS_nextAirRateIndex = mlinkRendezvousRate();
 #endif
+        BENCH_LOST(6);
         LostConnection(true);
     }
 
-    if ((connectionState == tentative) && (abs(LPF_OffsetDx.value()) <= 10) && (LPF_Offset.value() < 100) && (LQCalc.getLQRaw() > minLqForChaos())) //detects when we are connected
+    bool phaseOk = (abs(LPF_OffsetDx.value()) <= 10) && (LPF_Offset.value() < 100) && (LQCalc.getLQRaw() > minLqForChaos());
+#if defined(MLINK)
+    // MLINK: the stock test passes on 3 packets and a large negative offset (the filters start at 0): a falsely
+    // connected RX sends downlinks from a misplaced tick. Ask for 10 packets and a small error both ways.
+    // The stock limits (offset < 100 us, its drift <= 10) assume many short fixed-length packets. MLINK packets vary
+    // in length (17-128 B) and the ToA model is off by up to ~1 symbol at SF8, so a locked M150 RX sees +-100 us of
+    // packet-to-packet jitter: it passed only by luck and sat tentative until the TX re-armed. Use limits sized to
+    // that jitter (still far inside the 300 us tock lead and the preamble).
+    if (OtaIsMlink)
+        phaseOk = abs(LPF_Offset.value()) < 500 && abs(LPF_OffsetDx.value()) <= 150 && abs(PfdPrevRawOffset) < 1000 &&
+                  LQCalc.getLQRaw() >= 10 && LQCalc.getLQRaw() > minLqForChaos();
+#endif
+    if ((connectionState == tentative) && phaseOk) //detects when we are connected
     {
         GotConnection(now);
     }
