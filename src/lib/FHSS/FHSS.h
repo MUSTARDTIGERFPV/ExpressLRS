@@ -168,6 +168,9 @@ static inline void FHSSsetCurrIndex(const uint8_t value)
 static inline uint32_t FHSSgetNextFreq()
 {
     FHSSptr = (FHSSptr + 1) % FHSSgetSequenceCount();
+#if defined(MLINK_BENCH_NOHOP)
+    return FHSSgetInitialFreq(); // bench: stay on the sync channel (one frequency for an SDR to watch)
+#endif
 
     if (FHSSusePrimaryFreqBand)
     {

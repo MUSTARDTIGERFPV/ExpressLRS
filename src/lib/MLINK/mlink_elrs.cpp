@@ -97,12 +97,14 @@ static uint8_t txCurGrant = 0;
 static uint8_t txThisGrant = 0;             // TX: grant of the frame whose uplink was just built (bench)              // TX: grant announced for the current frame
 static volatile uint8_t rxAnnGrant = 0;
 static volatile bool rxAnnValid = false;
+static bool rxGrantDef = false;             // RX: this frame's grant is the default (announcement missed), bench tag
 static uint8_t rxGrantThis = 0;             // RX: grant for the current frame (set at the previous tick)
 static bool epIsGround = false;
 // rate switch: TX schedules, RX follows (both at the same nonce)
 static volatile int16_t swRate = -1;  // pending target rate index
 static volatile uint8_t swNonce = 0;  // switch takes effect for the frame with (nonce & 0xFF) == swNonce
 static volatile uint32_t swSched = 0, swIgnored = 0, swApplied = 0;
+volatile uint32_t benchDlSlot[4], benchDlCls[8]; // [0..3] RX sent, [4..7] TX received, by got*2 + defaultSlot // bench: downlinks sent (RX) [announced, default] / received (TX) [announced, default]
 // per-packet CR policy (this end's packets). Plain carries rPm/1000 times the bytes per airtime, so it wins while
 // (1 - Lp) * r > (1 - Ll): Lp/Ll = loss of our plain/LI packets, from the peer's "got your last" bit (a frame with no
 // peer packet tells us nothing and is skipped). While LI, Lp goes stale: every probe interval we send a few plain
@@ -184,11 +186,15 @@ static void ICACHE_RAM_ATTR pcrFeedback(bool got, uint32_t nowMs)
     }
 }
 
-// called right before building our next packet: a frame with no peer packet at all counts as a loss of ours (we
-// can't tell, and on the bench a missed uplink usually takes the downlink with it: only ~25 % of those arrive)
+// called right before building our next packet. MLINK_PCR_SILENT_LOSS: a frame with no peer packet at all counts as
+// a loss of ours. Off: that was a workaround for downlinks lost after a missed uplink (the Gemini radio choice, fixed
+// in rx_main); with it on, bursts on the downlink alone push the TX's uplinks to LI for nothing.
+#ifndef MLINK_PCR_SILENT_LOSS
+#define MLINK_PCR_SILENT_LOSS 0
+#endif
 static void ICACHE_RAM_ATTR pcrBeforeBuild(uint32_t nowMs)
 {
-    if (pcrAwait && pcrHeard)
+    if (MLINK_PCR_SILENT_LOSS && pcrAwait && pcrHeard)
         pcrFeedback(false, nowMs);
     pcrAwait = true;
 }
@@ -351,6 +357,7 @@ uint32_t ICACHE_RAM_ATTR MlinkRxNextTickOffsetUs()
 {
     // called at the tick of frame k, after the downlink went out: plan frame k+1 (uplink k carried its grant)
     rxGrantThis = rxAnnValid ? rxAnnGrant : cur->gDef;
+    rxGrantDef = !rxAnnValid;
     rxAnnValid = false;
     if (rxGrantThis > cur->maxLen || rxGrantThis == 0)
         rxGrantThis = cur->gDef;
@@ -631,6 +638,13 @@ uint8_t ICACHE_RAM_ATTR MlinkBuildDownlink(uint8_t *pkt, const uint8_t *linkStat
     const bool plain = pcrPlainNext();
     pcrLastPlain = plain;
     pkt[0] = PACKET_TYPE_LINKSTATS | 0x80 | (plain ? 0x40 : 0); // marker bit: MLINK downlink; bit 6: plain CR
+#if defined(BENCH_STATS)
+    // bench tag, bit 5: this downlink uses the default slot (the RX missed the grant announcement)
+    if (rxGrantDef)
+        pkt[0] |= 0x20;
+    benchDlSlot[rxGrantDef ? 1 : 0]++;
+    benchDlCls[(mlinkEp->gotSinceTx() ? 2 : 0) + (rxGrantDef ? 1 : 0)]++;
+#endif
     if (plain)
         pcrTxPlain++;
     else
@@ -668,6 +682,12 @@ void ICACHE_RAM_ATTR MlinkOnPacket(const uint8_t *pkt, uint8_t len)
     const uint32_t now = millis();
     // plain-CR flag: uplink byte 0 bit 7, downlink byte 0 bit 6
     pcrRxBytes += len;
+#if defined(BENCH_STATS)
+    if (mlinkEp->isGround())
+        benchDlSlot[(pkt[0] & 0x20) ? 3 : 2]++; // TX: downlinks received by slot kind
+    if (mlinkEp->isGround())
+        benchDlCls[4 + ((pkt[mlinkEp->peerExtHdr] & 0x80) ? 2 : 0) + ((pkt[0] & 0x20) ? 1 : 0)]++;
+#endif
     if (pkt[0] & (mlinkEp->isGround() ? 0x40 : 0x80))
         pcrRxPlain++;
     else

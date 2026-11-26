@@ -46,6 +46,7 @@ uint8_t MlinkPktCr();
 struct MlinkPcrStats { uint32_t txPlain, txLi, rxPlain, rxLi, toLi; uint16_t lossPlainPm, lossLiPm; bool li; uint32_t probeMs, rxBytes, fbLost, sentMiss; };
 MlinkPcrStats MlinkPcrStatsGet();
 uint8_t MlinkMaxLen();
+extern volatile uint32_t benchDlSlot[4], benchDlCls[8];
 
 // CRC16 over len-2 bytes, seeded from the UID so other links' packets are rejected
 void MlinkCrcSet(uint8_t *pkt, uint8_t len);

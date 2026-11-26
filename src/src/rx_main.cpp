@@ -427,6 +427,35 @@ void SetRFLinkRate(uint8_t index, bool bindMode) // Set speed of RF link
     LbtEnableIfRequired();
 }
 
+#if defined(MLINK)
+// Gemini: HandleFHSS swaps which radio holds the primary vs the gemini frequency every hop (the TX keeps radio 1 on
+// primary, radio 2 on gemini). The radio that received the last uplink is therefore only right for the downlink in
+// that same frame: after a missed uplink it now sits on the other frequency, and the TX's radio for that frequency
+// may not be listening (bench: the downlink after a missed uplink arrived 0-3 % of the time). Remember the
+// frequency role instead, and map it to whichever radio holds it now.
+static int8_t mlinkDlRole = -1; // 0 = primary frequency, 1 = gemini frequency, -1 = none yet
+static SX12XX_Radio_Number_t ICACHE_RAM_ATTR mlinkPrimaryRadio()
+{
+    if (!geminiMode || FHSSuseDualBand || ((OtaNonce / ExpressLRS_currAirRate_Modparams->FHSShopInterval) % 2 == 0))
+        return SX12XX_Radio_1;
+    return SX12XX_Radio_2;
+}
+static void ICACHE_RAM_ATTR mlinkNoteRxRadio()
+{
+    if (geminiMode && isDualRadio())
+        mlinkDlRole = Radio.GetStrongestReceivingRadio() == mlinkPrimaryRadio() ? 0 : 1;
+}
+static SX12XX_Radio_Number_t ICACHE_RAM_ATTR mlinkDownlinkRadio()
+{
+    if (!isDualRadio())
+        return SX12XX_Radio_1;
+    if (!geminiMode || mlinkDlRole < 0)
+        return Radio.GetStrongestReceivingRadio();
+    const SX12XX_Radio_Number_t p = mlinkPrimaryRadio();
+    return mlinkDlRole == 0 ? p : (p == SX12XX_Radio_1 ? SX12XX_Radio_2 : SX12XX_Radio_1);
+}
+#endif
+
 static void ICACHE_RAM_ATTR HandleFHSS()
 {
     uint8_t modresultFHSS = OtaNonce % ExpressLRS_currAirRate_Modparams->FHSShopInterval;
@@ -537,7 +566,7 @@ bool ICACHE_RAM_ATTR HandleSendDataDl()
         OTA_LinkStats_s ls;
         LinkStatsToOta(&ls);
         const uint8_t mlen = MlinkBuildDownlink(mpkt, (uint8_t *)&ls);
-        SX12XX_Radio_Number_t r = isDualRadio() ? Radio.GetStrongestReceivingRadio() : SX12XX_Radio_1;
+        SX12XX_Radio_Number_t r = mlinkDownlinkRadio();
         if (config.GetForceTlmOff())
             r = SX12XX_Radio_NONE;
         Radio.TxLen = mlen;
@@ -730,6 +759,9 @@ void ICACHE_RAM_ATTR updatePhaseLock()
 
 #if defined(MLINK)
 #if defined(BENCH_STATS) && defined(MLINK)
+static volatile uint32_t benchC4Def;
+static volatile uint32_t benchC4, benchC4N[4], benchC4Start[4], benchC4Dur[4], benchC4Len[4], benchTxStartRx;
+static volatile uint32_t benchTkCls, benchDoneN[2], benchDoneMax[2], benchDoneLate[2];
 static volatile uint32_t benchTockUs, benchTkN[2], benchTkSum[2], benchTkMin[2] = {~0u, ~0u}, benchTkMax[2], benchTkR2[2];
 #endif
 static void ICACHE_RAM_ATTR MlinkSendDownlinkFromTick()
@@ -746,7 +778,7 @@ static void ICACHE_RAM_ATTR MlinkSendDownlinkFromTick()
         const uint32_t dt = micros() - benchTockUs;
 #endif
         const uint8_t mlen = MlinkBuildDownlink(mpkt, (uint8_t *)&ls);
-        SX12XX_Radio_Number_t r = isDualRadio() ? Radio.GetStrongestReceivingRadio() : SX12XX_Radio_1;
+        SX12XX_Radio_Number_t r = mlinkDownlinkRadio();
 #if defined(MLINK_BENCH_DL_RADIO)
         r = (SX12XX_Radio_Number_t)MLINK_BENCH_DL_RADIO; // bench: downlinks on one radio
 #endif
@@ -757,6 +789,14 @@ static void ICACHE_RAM_ATTR MlinkSendDownlinkFromTick()
         if (dt < benchTkMin[miss]) benchTkMin[miss] = dt;
         if (dt > benchTkMax[miss]) benchTkMax[miss] = dt;
         if (r == SX12XX_Radio_2) benchTkR2[miss]++;
+        benchTkCls = miss;
+#endif
+#if defined(BENCH_STATS)
+        benchC4 = (miss ? 0 : 2) + (benchDlSlot[1] != benchC4Def ? 1 : 0);
+        benchC4Def = benchDlSlot[1];
+        benchC4Start[benchC4] += micros() - benchTockUs;
+        benchC4Len[benchC4] += mlen;
+        benchTxStartRx = micros();
 #endif
         if (mlen)
         {
@@ -1289,7 +1329,15 @@ bool ICACHE_RAM_ATTR ProcessRFPacket(SX12xxDriverCommon::rx_status const status)
 #if defined(MLINK)
     // MLINK: anything that is not a (padded) SYNC is an MLINK packet; SYNC keeps the OTA8 layout in its first 13 bytes
     const bool isMlinkPkt = OtaIsMlink && (Radio.RXdataBuffer[0] & 0x03) != PACKET_TYPE_SYNC;
-    if (isMlinkPkt ? !MlinkCrcOk(Radio.RXdataBuffer, Radio.RXdataLength) : !OtaValidatePacketCrc(otaPktPtr))
+#if defined(MLINK_BENCH_RX_DROP)
+    // bench: the RX discards this share of good MLINK packets as if they failed CRC (misses with the TX untouched)
+    static uint32_t rxDropRng = 0x9E3779B9;
+    rxDropRng ^= rxDropRng << 13; rxDropRng ^= rxDropRng >> 17; rxDropRng ^= rxDropRng << 5;
+    const bool benchDrop = isMlinkPkt && connectionState == connected && (rxDropRng % 100) < MLINK_BENCH_RX_DROP;
+#else
+    const bool benchDrop = false;
+#endif
+    if (benchDrop || (isMlinkPkt ? !MlinkCrcOk(Radio.RXdataBuffer, Radio.RXdataLength) : !OtaValidatePacketCrc(otaPktPtr)))
 #else
     if (!OtaValidatePacketCrc(otaPktPtr))
 #endif
@@ -1363,6 +1411,10 @@ bool ICACHE_RAM_ATTR ProcessRFPacket(SX12xxDriverCommon::rx_status const status)
 
     // Store the LQ/RSSI/Antenna
     Radio.GetLastPacketStats();
+#if defined(MLINK)
+    if (isMlinkPkt)
+        mlinkNoteRxRadio();
+#endif
     getRFlinkInfo();
 
     // Adjusts FreqCorrection for RX freq offset
@@ -1437,6 +1489,18 @@ void ICACHE_RAM_ATTR TXdoneISR()
 {
 #if defined(BENCH_STATS)
     benchRxTxDone++;
+#if defined(MLINK)
+    if (OtaIsMlink)
+    {
+        // downlink end vs this frame's start (the tock before its uplink): late = inside the last 1.5 ms of the frame
+        const uint32_t dtd = micros() - benchTockUs, c = benchTkCls;
+        benchC4N[benchC4]++;
+        benchC4Dur[benchC4] += micros() - benchTxStartRx;
+        benchDoneN[c]++;
+        if (dtd > benchDoneMax[c]) benchDoneMax[c] = dtd;
+        if (dtd + 1500 > MlinkFrameUs()) benchDoneLate[c]++;
+    }
+#endif
 #endif
     Radio.RXnb();
     LbtCcaTimerStart();
@@ -2333,7 +2397,7 @@ void loop()
             SERIAL_PROTOCOL_TX.printf("#RX t=%lu cs=%d rate=%u lq=%u rssi=%d snr=%d proto=%u tlm=%u\n", now, (int)connectionState,
                 (unsigned)ExpressLRS_currAirRate_Modparams->index, linkStats.uplink_Link_quality, linkStats.uplink_RSSI_1,
                 linkStats.uplink_SNR, (unsigned)config.GetSerialProtocol(), (unsigned)ExpressLRS_currTlmDenom);
-            SERIAL_PROTOCOL_TX.printf("#RXD mlinkOk=%u stdOk=%u crcFail=%u hwFail=%u lastLen=%u pfd=%d fc=%d fc2=%d\n", (unsigned)benchRxMlinkOk,
+            SERIAL_PROTOCOL_TX.printf("#RXF reg=%u hz=%u\n#RXD mlinkOk=%u stdOk=%u crcFail=%u hwFail=%u lastLen=%u pfd=%d fc=%d fc2=%d\n", (unsigned)Radio.currFreq, (unsigned)(Radio.currFreq * FREQ_STEP), (unsigned)benchRxMlinkOk,
                 (unsigned)benchRxStdOk, (unsigned)benchRxCrcFail, (unsigned)benchRxHwFail, (unsigned)benchRxLastLen, (int)PfdPrevRawOffset, (int)FreqCorrection, (int)FreqCorrection_2);
             SERIAL_PROTOCOL_TX.printf("#RXA rssi1=%d rssi2=%d ant=%u\n", (int)(int8_t)linkStats.uplink_RSSI_1, (int)(int8_t)linkStats.uplink_RSSI_2, (unsigned)linkStats.active_antenna);
 #if defined(MLINK)
@@ -2341,8 +2405,9 @@ void loop()
                 SERIAL_PROTOCOL_TX.printf("#RXM fIn=%u fOut=%u fBad=%u strIn=%u strSent=%u sup=%u relIn=%u relOut=%u seg=%u retx=%u pTx=%u pRx=%u dMiss=%u relDropFull=%u txCum=%u rxCum=%u rxBm=%04x nextSeq=%u dup=%u\n", mlinkEp->st.framesIn, mlinkEp->st.framesOut, mlinkEp->st.framesBad, mlinkEp->st.strIn, mlinkEp->st.strSent, mlinkEp->st.strSuperseded, mlinkEp->st.relBytesIn, mlinkEp->st.relBytesOut, mlinkEp->st.segSent, mlinkEp->st.segRetx, mlinkEp->st.pktTx, mlinkEp->st.pktRx, mlinkEp->st.deltaMiss, mlinkEp->st.relDropFull, mlinkEp->st.dbgTxCum, mlinkEp->st.dbgRxCum, mlinkEp->st.dbgRxBm, mlinkEp->st.dbgNextSeq, mlinkEp->st.segDupRx);
             if (mlinkEp) SERIAL_PROTOCOL_TX.printf("#RXZ fullRx=%u deltaRx=%u miss=%u lastMiss=%08x ackBitsRx=%u resets=%u\n", (unsigned)mlinkEp->st.dbgFullRx, (unsigned)mlinkEp->st.dbgDeltaRx, (unsigned)mlinkEp->st.deltaMiss, (unsigned)mlinkEp->st.dbgMissInfo, (unsigned)mlinkEp->st.dbgAckBits, (unsigned)mlinkEp->st.deltaResets);
             { const MlinkSwStats w = MlinkSwitchStats(); SERIAL_PROTOCOL_TX.printf("#RXW sched=%u ign=%u appl=%u pend=%d pn=%u nonce=%u\n", (unsigned)w.sched, (unsigned)w.ignored, (unsigned)w.applied, (int)w.pendRate, (unsigned)w.pendNonce, (unsigned)(OtaNonce & 0xFF)); }
-            { SERIAL_PROTOCOL_TX.printf("#RXT ok n=%u avg=%u min=%u max=%u r2=%u | miss n=%u avg=%u min=%u max=%u r2=%u\n", (unsigned)benchTkN[0], (unsigned)(benchTkN[0] ? benchTkSum[0] / benchTkN[0] : 0), (unsigned)benchTkMin[0], (unsigned)benchTkMax[0], (unsigned)benchTkR2[0], (unsigned)benchTkN[1], (unsigned)(benchTkN[1] ? benchTkSum[1] / benchTkN[1] : 0), (unsigned)benchTkMin[1], (unsigned)benchTkMax[1], (unsigned)benchTkR2[1]); }
-            { const MlinkPcrStats p = MlinkPcrStatsGet(); SERIAL_PROTOCOL_TX.printf("#RXP txPlain=%u txLi=%u rxPlain=%u rxLi=%u toLi=%u lp=%u ll=%u li=%d probe=%u rxB=%u fbL=%u sM=%u txDone=%u txCalls=%u txTo=%u fromRx=%u fromFs=%u fromStby=%u\n", (unsigned)p.txPlain, (unsigned)p.txLi, (unsigned)p.rxPlain, (unsigned)p.rxLi, (unsigned)p.toLi, (unsigned)p.lossPlainPm, (unsigned)p.lossLiPm, (int)p.li, (unsigned)p.probeMs, (unsigned)p.rxBytes, (unsigned)p.fbLost, (unsigned)p.sentMiss, (unsigned)benchRxTxDone, (unsigned)Radio.benchTxCalls, (unsigned)Radio.benchTxTimeout, (unsigned)Radio.benchTxFromMode[SX1280_MODE_RX_CONT], (unsigned)Radio.benchTxFromMode[SX1280_MODE_FS], (unsigned)Radio.benchTxFromMode[SX1280_MODE_STDBY_RC]); }
+            { SERIAL_PROTOCOL_TX.printf("#RXC c0 n=%u start=%u dur=%u len=%u c1 n=%u start=%u dur=%u len=%u c2 n=%u start=%u dur=%u len=%u c3 n=%u start=%u dur=%u len=%u\n", (unsigned)benchC4N[0], (unsigned)(benchC4N[0] ? benchC4Start[0] / benchC4N[0] : 0), (unsigned)(benchC4N[0] ? benchC4Dur[0] / benchC4N[0] : 0), (unsigned)(benchC4N[0] ? benchC4Len[0] / benchC4N[0] : 0), (unsigned)benchC4N[1], (unsigned)(benchC4N[1] ? benchC4Start[1] / benchC4N[1] : 0), (unsigned)(benchC4N[1] ? benchC4Dur[1] / benchC4N[1] : 0), (unsigned)(benchC4N[1] ? benchC4Len[1] / benchC4N[1] : 0), (unsigned)benchC4N[2], (unsigned)(benchC4N[2] ? benchC4Start[2] / benchC4N[2] : 0), (unsigned)(benchC4N[2] ? benchC4Dur[2] / benchC4N[2] : 0), (unsigned)(benchC4N[2] ? benchC4Len[2] / benchC4N[2] : 0), (unsigned)benchC4N[3], (unsigned)(benchC4N[3] ? benchC4Start[3] / benchC4N[3] : 0), (unsigned)(benchC4N[3] ? benchC4Dur[3] / benchC4N[3] : 0), (unsigned)(benchC4N[3] ? benchC4Len[3] / benchC4N[3] : 0)); }
+            { SERIAL_PROTOCOL_TX.printf("#RXT ok n=%u avg=%u min=%u max=%u r2=%u | miss n=%u avg=%u min=%u max=%u r2=%u | done ok n=%u max=%u late=%u miss n=%u max=%u late=%u\n", (unsigned)benchTkN[0], (unsigned)(benchTkN[0] ? benchTkSum[0] / benchTkN[0] : 0), (unsigned)benchTkMin[0], (unsigned)benchTkMax[0], (unsigned)benchTkR2[0], (unsigned)benchTkN[1], (unsigned)(benchTkN[1] ? benchTkSum[1] / benchTkN[1] : 0), (unsigned)benchTkMin[1], (unsigned)benchTkMax[1], (unsigned)benchTkR2[1], (unsigned)benchDoneN[0], (unsigned)benchDoneMax[0], (unsigned)benchDoneLate[0], (unsigned)benchDoneN[1], (unsigned)benchDoneMax[1], (unsigned)benchDoneLate[1]); }
+            { const MlinkPcrStats p = MlinkPcrStatsGet(); SERIAL_PROTOCOL_TX.printf("#RXP txPlain=%u txLi=%u rxPlain=%u rxLi=%u toLi=%u lp=%u ll=%u li=%d probe=%u rxB=%u fbL=%u sM=%u slotA=%u slotD=%u rcvA=%u rcvD=%u cls=%u,%u,%u,%u,%u,%u,%u,%u txDone=%u txCalls=%u txTo=%u fromRx=%u fromFs=%u fromStby=%u\n", (unsigned)p.txPlain, (unsigned)p.txLi, (unsigned)p.rxPlain, (unsigned)p.rxLi, (unsigned)p.toLi, (unsigned)p.lossPlainPm, (unsigned)p.lossLiPm, (int)p.li, (unsigned)p.probeMs, (unsigned)p.rxBytes, (unsigned)p.fbLost, (unsigned)p.sentMiss, (unsigned)benchDlSlot[0], (unsigned)benchDlSlot[1], (unsigned)benchDlSlot[2], (unsigned)benchDlSlot[3], (unsigned)benchDlCls[0], (unsigned)benchDlCls[1], (unsigned)benchDlCls[2], (unsigned)benchDlCls[3], (unsigned)benchDlCls[4], (unsigned)benchDlCls[5], (unsigned)benchDlCls[6], (unsigned)benchDlCls[7], (unsigned)benchRxTxDone, (unsigned)Radio.benchTxCalls, (unsigned)Radio.benchTxTimeout, (unsigned)Radio.benchTxFromMode[SX1280_MODE_RX_CONT], (unsigned)Radio.benchTxFromMode[SX1280_MODE_FS], (unsigned)Radio.benchTxFromMode[SX1280_MODE_STDBY_RC]); }
 #endif
             SERIAL_PROTOCOL_TX.printf("#RXH irq=%u early=%u len/8: %u %u %u %u %u %u %u %u %u nonce=%u fhss=%u\n", (unsigned)benchRxIrq, (unsigned)benchRxEarly,
                 (unsigned)benchRxLenHist[0], (unsigned)benchRxLenHist[1], (unsigned)benchRxLenHist[2], (unsigned)benchRxLenHist[3],

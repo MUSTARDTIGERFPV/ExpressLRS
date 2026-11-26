@@ -130,7 +130,7 @@ for pct in PCTS:
     while time.time() - ta < MEAS:
         time.sleep(1)
         if os.environ.get("DUMP"):
-            print("   ", (last("tx", "#TXP", time.time() - 1.2) or "").strip(), "|", (last("rx", "#RXP", time.time() - 1.2) or "").strip()[5:], "|", (last("rx", "#RXD", time.time() - 1.2) or "").strip()[5:45], "|", (last("tx", "#TXT", time.time() - 1.2) or "").strip(), "|", (last("rx", "#RXT", time.time() - 1.2) or "").strip(), "|", (last("tx", "#TXB", time.time() - 1.2) or "").strip(), flush=True)
+            print("   ", (last("tx", "#TXP", time.time() - 1.2) or "").strip(), "|", (last("rx", "#RXP", time.time() - 1.2) or "").strip()[5:], "|", (last("rx", "#RXD", time.time() - 1.2) or "").strip()[5:45], "|", (last("rx", "#RXF", time.time() - 1.2) or "").strip(), "|", (last("tx", "#TXL", time.time() - 1.2) or "").strip()[:70], "|", (last("rx", "#RXC", time.time() - 1.2) or "").strip(), "|", (last("tx", "#TXT", time.time() - 1.2) or "").strip(), "|", (last("rx", "#RXT", time.time() - 1.2) or "").strip(), "|", (last("tx", "#TXB", time.time() - 1.2) or "").strip(), flush=True)
         l = last("rx", "#RX t=", time.time() - 1.2)
         if l:
             lq.append(int(kv(l).get("lq", 0)))
