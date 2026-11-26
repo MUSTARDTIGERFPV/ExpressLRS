@@ -71,6 +71,8 @@ int main(int argc, char **argv)
     // "fw": the air answers every frame even when it missed the uplink (firmware frame mode)
     // "reboot": the air endpoint restarts from zero mid-run (RX reboot); streams must recover via the delta reset request
     const bool fwMode = mode.find("fw") != std::string::npos, reboot = mode.find("reboot") != std::string::npos;
+    // "speed": multi-radio speed mode, two packets (A, B) per slot each way
+    const bool speed = mode.find("speed") != std::string::npos;
     std::mt19937 rng(seed);
     std::uniform_real_distribution<double> u(0, 1);
     static MlinkEndpoint gnd(true), air(false);
@@ -101,6 +103,21 @@ int main(int argc, char **argv)
         // phases longer than the stall detector: a split that stays small for a while is what starved retransmissions
         // short small-uplink phase (big grant: the air cuts big segments), then a long big-uplink phase (small grant)
         uint16_t upLen = !var ? 66 : (frame % 5300 < 300) ? (uint16_t)(40 + rng() % 9) : (uint16_t)(56 + rng() % 11);
+        if (speed)
+        {
+            // multi-radio speed: A and B in every slot, each lost on its own, delivered in either order
+            uint8_t pa[300], pb[300];
+            uint16_t la = gnd.buildPacket(pa, 66, now, 66, 0), lb = gnd.buildPacket(pb, 66, now, 66, 1);
+            bool ga = u(rng) >= loss, gb = u(rng) >= loss, swap = rng() & 1;
+            if (swap) { if (gb) air.onPacket(pb, lb, now, 1); if (ga) air.onPacket(pa, la, now, 0); }
+            else { if (ga) air.onPacket(pa, la, now, 0); if (gb) air.onPacket(pb, lb, now, 1); }
+            la = air.buildPacket(pa, 66, now, 0, 0); lb = air.buildPacket(pb, 66, now, 0, 1);
+            ga = u(rng) >= loss; gb = u(rng) >= loss; swap = rng() & 1;
+            if (swap) { if (gb) gnd.onPacket(pb, lb, now, 1); if (ga) gnd.onPacket(pa, la, now, 0); }
+            else { if (ga) gnd.onPacket(pa, la, now, 0); if (gb) gnd.onPacket(pb, lb, now, 1); }
+            goto drain;
+        }
+        {
         uint16_t ul = gnd.buildPacket(pkt, upLen, now, var ? 110 - upLen : 66);
         if (getenv("DUMP") && frame < 4)
         {
@@ -120,6 +137,8 @@ int main(int argc, char **argv)
             uint16_t dl = air.buildPacket(pkt, 66, now);
             if (u(rng) >= loss) gnd.onPacket(pkt, dl, now);
         }
+        }
+    drain:
         uint16_t n;
         if (var)
         {
