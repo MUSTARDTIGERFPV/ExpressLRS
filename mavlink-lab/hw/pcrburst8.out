@@ -1,0 +1,36 @@
+=== pcr2gem (MLINK_PCR=2 , up)
+tx build rc=0
+-rw-r--r-- 1 User 197121 1647600 Nov 25 16:13 ../.pio-tx/Unified_ESP32_2400_TX_via_UART/firmware.bin
+rx build rc=0
+-rw-r--r-- 1 User 197121 1231632 Nov 25 16:14 ../.pio-rx/Unified_ESP32_2400_RX_via_UART/firmware.bin
+Wrote 1647600 bytes (1017111 compressed) at 0x00010000 in 19.2 seconds (effective 687.3 kbit/s)...
+Hash of data verified.
+Wrote 1231632 bytes (805244 compressed) at 0x00010000 in 14.9 seconds (effective 660.8 kbit/s)...
+Hash of data verified.
+# reached rate 12 after 1 switch attempt(s)
+# pcr2gem-up-b3: rate 12 (SF7, 406 kHz), symbol 315 us, 3.0 symbol bursts
+{"label": "pcr2gem-up-b3", "dir": "up", "rate": 12, "burst_sym": 3.0, "burst_us": 945, "pct": 0, "lq_mean": 100.0, "uplinks": 200, "rx_ok": 198, "rx_crcfail": 0, "decode": 0.99, "plain_frac": 1.0, "to_li": 0, "kbps": 10.13, "secs": 20.0}
+{"label": "pcr2gem-up-b3", "dir": "up", "rate": 12, "burst_sym": 3.0, "burst_us": 945, "pct": 10, "lq_mean": 91.5, "uplinks": 200, "rx_ok": 180, "rx_crcfail": 18, "decode": 0.9, "plain_frac": 1.0, "to_li": 0, "kbps": 9.21, "secs": 20.0}
+{"label": "pcr2gem-up-b3", "dir": "up", "rate": 12, "burst_sym": 3.0, "burst_us": 945, "pct": 20, "lq_mean": 82.9, "uplinks": 200, "rx_ok": 163, "rx_crcfail": 34, "decode": 0.815, "plain_frac": 0.854, "to_li": 3, "kbps": 8.0, "secs": 20.0}
+{"label": "pcr2gem-up-b3", "dir": "up", "rate": 12, "burst_sym": 3.0, "burst_us": 945, "pct": 25, "lq_mean": 87.8, "uplinks": 200, "rx_ok": 179, "rx_crcfail": 18, "decode": 0.895, "plain_frac": 0.318, "to_li": 2, "kbps": 7.61, "secs": 20.0}
+{"label": "pcr2gem-up-b3", "dir": "up", "rate": 12, "burst_sym": 3.0, "burst_us": 945, "pct": 35, "lq_mean": 96.8, "uplinks": 200, "rx_ok": 194, "rx_crcfail": 4, "decode": 0.97, "plain_frac": 0.04, "to_li": 0, "kbps": 7.72, "secs": 20.0}
+{"label": "pcr2gem-up-b3", "dir": "up", "rate": 12, "burst_sym": 3.0, "burst_us": 945, "pct": 50, "lq_mean": 89.9, "uplinks": 200, "rx_ok": 180, "rx_crcfail": 18, "decode": 0.9, "plain_frac": 0.157, "to_li": 0, "kbps": 7.28, "secs": 20.0}
+{"label": "pcr2gem-up-b3", "dir": "up", "rate": 12, "burst_sym": 3.0, "burst_us": 945, "pct": 100, "lq_mean": 94.9, "uplinks": 200, "rx_ok": 189, "rx_crcfail": 8, "decode": 0.945, "plain_frac": 0.04, "to_li": 0, "kbps": 7.48, "secs": 20.0}
+=== pcr2gem (MLINK_PCR=2 , dl)
+tx build rc=0
+-rw-r--r-- 1 User 197121 1647488 Nov 25 16:20 ../.pio-tx/Unified_ESP32_2400_TX_via_UART/firmware.bin
+rx build rc=0
+-rw-r--r-- 1 User 197121 1231664 Nov 25 16:21 ../.pio-rx/Unified_ESP32_2400_RX_via_UART/firmware.bin
+Wrote 1647488 bytes (1017017 compressed) at 0x00010000 in 19.2 seconds (effective 687.1 kbit/s)...
+Hash of data verified.
+Wrote 1231664 bytes (805292 compressed) at 0x00010000 in 14.9 seconds (effective 660.8 kbit/s)...
+Hash of data verified.
+# reached rate 12 after 1 switch attempt(s)
+# pcr2gem-dl-b3: rate 12 (SF7, 406 kHz), symbol 315 us, 3.0 symbol bursts
+{"label": "pcr2gem-dl-b3", "dir": "dl", "rate": 12, "burst_sym": 3.0, "burst_us": 945, "pct": 0, "lq_mean": 100.0, "uplinks": 200, "rx_ok": 200, "rx_crcfail": 0, "decode": 1.0, "plain_frac": 1.0, "to_li": 0, "kbps": 10.15, "secs": 20.0}
+{"label": "pcr2gem-dl-b3", "dir": "dl", "rate": 12, "burst_sym": 3.0, "burst_us": 945, "pct": 10, "lq_mean": 100.0, "uplinks": 200, "rx_ok": 183, "rx_crcfail": 0, "decode": 0.915, "plain_frac": 1.0, "to_li": 0, "kbps": 9.28, "secs": 20.0}
+{"label": "pcr2gem-dl-b3", "dir": "dl", "rate": 12, "burst_sym": 3.0, "burst_us": 945, "pct": 20, "lq_mean": 100.0, "uplinks": 200, "rx_ok": 173, "rx_crcfail": 0, "decode": 0.865, "plain_frac": 0.55, "to_li": 3, "kbps": 7.8, "secs": 20.0}
+{"label": "pcr2gem-dl-b3", "dir": "dl", "rate": 12, "burst_sym": 3.0, "burst_us": 945, "pct": 25, "lq_mean": 100.0, "uplinks": 200, "rx_ok": 171, "rx_crcfail": 0, "decode": 0.855, "plain_frac": 0.56, "to_li": 3, "kbps": 7.69, "secs": 20.0}
+{"label": "pcr2gem-dl-b3", "dir": "dl", "rate": 12, "burst_sym": 3.0, "burst_us": 945, "pct": 35, "lq_mean": 100.0, "uplinks": 200, "rx_ok": 196, "rx_crcfail": 0, "decode": 0.98, "plain_frac": 0.08, "to_li": 0, "kbps": 7.84, "secs": 20.0}
+{"label": "pcr2gem-dl-b3", "dir": "dl", "rate": 12, "burst_sym": 3.0, "burst_us": 945, "pct": 50, "lq_mean": 99.5, "uplinks": 200, "rx_ok": 195, "rx_crcfail": 0, "decode": 0.975, "plain_frac": 0.025, "to_li": 0, "kbps": 7.77, "secs": 20.0}
+{"label": "pcr2gem-dl-b3", "dir": "dl", "rate": 12, "burst_sym": 3.0, "burst_us": 945, "pct": 100, "lq_mean": 99.1, "uplinks": 200, "rx_ok": 192, "rx_crcfail": 1, "decode": 0.96, "plain_frac": 0.04, "to_li": 0, "kbps": 7.21, "secs": 20.0}
