@@ -658,8 +658,13 @@ static void mlinkAutoRate(uint32_t now)
       pos = k;
   if (pos < 0)
     return;
-  const int8_t dn = std::max((int8_t)linkStats.downlink_RSSI_1, (int8_t)linkStats.downlink_RSSI_2);
-  const int8_t up = std::max((int8_t)linkStats.uplink_RSSI_1, (int8_t)linkStats.uplink_RSSI_2);
+  // best antenna; 0 = no reading (a single-radio side leaves RSSI_2 at 0, which a plain max would pick over -40)
+  const auto best = [](uint8_t r1, uint8_t r2) -> int8_t {
+    const int8_t a = (int8_t)r1, b = (int8_t)r2;
+    return !a ? b : !b ? a : std::max(a, b);
+  };
+  const int8_t dn = best(linkStats.downlink_RSSI_1, linkStats.downlink_RSSI_2);
+  const int8_t up = best(linkStats.uplink_RSSI_1, linkStats.uplink_RSSI_2);
   const int rssi = std::min<int>(dn ? dn : -127, up ? up : -127);
   uint8_t lq = std::min(linkStats.downlink_Link_quality, linkStats.uplink_Link_quality);
   const int margin = rssi - get_elrs_RFperfParams(order[pos])->RXsensitivity;
