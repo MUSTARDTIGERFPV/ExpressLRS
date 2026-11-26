@@ -80,6 +80,11 @@ static enum { stbIdle, stbRequested, stbBoosting } syncTelemBoostState = stbIdle
 ////////////////////////////////////////////////
 
 static uint32_t LastTLMpacketRecv_Ms = 0;
+#if defined(MLINK)
+// since-connect evidence for the auto-rate early phase: frames sent, slot-A downlinks received, and how many of
+// those said the RX got our previous uplink
+static volatile uint32_t mlinkFrames = 0, mlinkDlA = 0, mlinkAckGot = 0;
+#endif
 static uint32_t LinkStatsLastReported_Ms = 0;
 static uint32_t RxDisconnected_Ms = 0;
 static bool commitInProgress = false;
@@ -289,6 +294,12 @@ static bool ICACHE_RAM_ATTR ProcessDownlinkPacket(SX12xxDriverCommon::rx_status 
     LinkStatsFromOta((OTA_LinkStats_s *)(pkt + 1));
     mlinkSlotsGot |= (pkt[0] & 0x10) ? 2 : 1;
     MlinkOnPacket(pkt, len);
+    if (!(pkt[0] & 0x10))
+    {
+      mlinkDlA++;
+      if (mlinkEp && mlinkEp->peerGotLast)
+        mlinkAckGot++;
+    }
 #if defined(BENCH_STATS)
     {
       const int got = mlinkEp && mlinkEp->peerGotLast ? 0 : 1; // 1 = the RX missed our uplink
@@ -451,7 +462,12 @@ expresslrs_tlm_ratio_e ICACHE_RAM_ATTR UpdateTlmRatioEffective()
 void ICACHE_RAM_ATTR GenerateSyncPacketData(OTA_Sync_s * const syncPtr)
 {
   const uint8_t SwitchEncMode = config.GetSwitchMode();
-  const uint8_t Index = (syncSpamCounter) ? config.GetRate() : ExpressLRS_currAirRate_Modparams->index;
+  uint8_t Index = (syncSpamCounter) ? config.GetRate() : ExpressLRS_currAirRate_Modparams->index;
+#if defined(MLINK)
+  // MLINK has no user-chosen rate: a SYNC always names the rung on the air, or the RX drops its lock to follow it
+  if (OtaIsMlink)
+    Index = ExpressLRS_currAirRate_Modparams->index;
+#endif
 
   if (syncSpamCounter)
     --syncSpamCounter;
@@ -511,6 +527,16 @@ static bool isMlinkRate(uint8_t idx)
     return m && m->PayloadLength > 13 && RadioBandMod::isB2G4(m->radio_type) && !RadioBandMod::isFLRC(m->radio_type);
 }
 
+// the most robust MLINK rung: where TX and RX meet after a loss, and where the TX starts
+static uint8_t mlinkRendezvousRate()
+{
+  uint8_t best = 0xFF;
+  for (uint8_t i = 0; i < RATE_MAX; i++)
+    if (isMlinkRate(i) && (best == 0xFF || get_elrs_RFperfParams(i)->RXsensitivity < get_elrs_RFperfParams(best)->RXsensitivity))
+      best = i;
+  return best == 0xFF ? config.GetRate() : best;
+}
+
 // tables for every MLINK rate (task context), then select this one
 static void mlinkPrepareAll(const expresslrs_mod_settings_s *ModParams)
 {
@@ -554,6 +580,18 @@ static void ICACHE_RAM_ATTR mlinkApplyRadioRate(uint8_t idx)
 #ifndef MLINK_AR_HOLD_MS
 #define MLINK_AR_HOLD_MS 1000
 #endif
+#ifndef MLINK_AR_EARLY_MIN
+#define MLINK_AR_EARLY_MIN 20 // early phase: frames of evidence (since connecting or the last switch) before a verdict
+#endif
+#ifndef MLINK_AR_EARLY_LQ
+#define MLINK_AR_EARLY_LQ 90  // early phase: delivered share (both ways) needed to jump up
+#endif
+#ifndef MLINK_GRACE_MS
+#define MLINK_GRACE_MS 4000   // after the last downlink, stay on the rung this long (fades, shadowed turns), then meet
+#endif
+#ifndef MLINK_RDV_REARM_MS
+#define MLINK_RDV_REARM_MS 6000 // waiting at the rendezvous: go back to the sync channel this often
+#endif
 // MLINK link adaptation (TX, loop context): RSSI margin = min(up, down RSSI) - rate sensitivity. RSSI does not depend
 // on the rate, so it also predicts the margin a faster rate would have (SNR would not: it scales with bandwidth).
 static int16_t mlinkPinnedRate = -1;
@@ -576,8 +614,6 @@ static void mlinkAutoRate(uint32_t now)
     connectedSince = now;
   if (!OtaIsMlink || connectionState != connected || MlinkPendingSwitch() >= 0 || now - lastEval < 100)
     return;
-  if (pinned < 0 && now - connectedSince < 3000)
-    return; // LQ counters ramp up from 0 after connecting: judging them now would step down at once
   if (pinned >= 0)
   {
     lastEval = now;
@@ -608,8 +644,47 @@ static void mlinkAutoRate(uint32_t now)
   const int8_t dn = std::max((int8_t)linkStats.downlink_RSSI_1, (int8_t)linkStats.downlink_RSSI_2);
   const int8_t up = std::max((int8_t)linkStats.uplink_RSSI_1, (int8_t)linkStats.uplink_RSSI_2);
   const int rssi = std::min<int>(dn ? dn : -127, up ? up : -127);
-  const uint8_t lq = std::min(linkStats.downlink_Link_quality, linkStats.uplink_Link_quality);
+  uint8_t lq = std::min(linkStats.downlink_Link_quality, linkStats.uplink_Link_quality);
   const int margin = rssi - get_elrs_RFperfParams(order[pos])->RXsensitivity;
+  // Early phase: both LQ windows (ours and the RX's) count up from 0 over 100 frames after a (re)connect, and they
+  // span rate switches. Until 100 frames have passed since connecting, judge on what happened since the connect or
+  // the last rate change instead: share of frames whose downlink arrived, times share of those whose RX got our
+  // uplink. No verdict before MLINK_AR_EARLY_MIN frames of evidence.
+  static uint32_t connFrames = 0, baseConn = 0, baseFrames = 0, baseDl = 0, baseAck = 0;
+  static uint8_t baseRate = 0xFF;
+  if (baseConn != connectedSince)
+  {
+    baseConn = connectedSince;
+    connFrames = mlinkFrames;
+    baseRate = 0xFF;
+  }
+  if (baseRate != ExpressLRS_currAirRate_Modparams->index)
+  {
+    baseRate = ExpressLRS_currAirRate_Modparams->index;
+    baseFrames = mlinkFrames; baseDl = mlinkDlA; baseAck = mlinkAckGot;
+  }
+  const bool early = mlinkFrames - connFrames < 100;
+  if (early)
+  {
+    const uint32_t f = mlinkFrames - baseFrames, d = mlinkDlA - baseDl, a = mlinkAckGot - baseAck;
+    if (f < MLINK_AR_EARLY_MIN || d == 0)
+    {
+      if (f >= MLINK_AR_EARLY_MIN)
+        lq = 0; // frames went out and nothing came back
+      else
+        return;
+    }
+    else
+      lq = (uint8_t)std::min<uint32_t>(100, (d * 100 / f) * a / d);
+  }
+  // fastest rung (lowest order position) that keeps the up-switch margin: RSSI does not depend on the rate
+  int fastest = -1;
+  for (int k = 0; k < pos; k++)
+    if (rssi - get_elrs_RFperfParams(order[k])->RXsensitivity >= MLINK_AR_UP_DB)
+    {
+      fastest = k;
+      break;
+    }
   int target = -1;
 #if defined(BENCH_STATS)
   benchArRssi = rssi; benchArMargin = margin; benchArLq = lq;
@@ -624,11 +699,11 @@ static void mlinkAutoRate(uint32_t now)
   else
   {
     badCnt = 0;
-    if (pos > 0 && lq >= MLINK_AR_LQ_UP && rssi - get_elrs_RFperfParams(order[pos - 1])->RXsensitivity >= MLINK_AR_UP_DB &&
-        (int32_t)(now - holdUntil) >= 0)
+    if (fastest >= 0 && (int32_t)(now - holdUntil) >= 0 && lq >= (early ? MLINK_AR_EARLY_LQ : MLINK_AR_LQ_UP))
     {
-      if (++goodCnt >= 20)
-        target = order[pos - 1];
+      // early: the since-connect evidence already covers MLINK_AR_EARLY_MIN frames, go now
+      if (early || ++goodCnt >= 20)
+        target = order[fastest];
     }
     else
       goodCnt = 0;
@@ -797,6 +872,7 @@ void ICACHE_RAM_ATTR SendRCdataToRF()
       OtaPackChannelData(&rc, ChannelData, false);
       if (dontSendChannelData)
         rc.full.rc.packetType = PACKET_TYPE_DATA; // no fresh RC: the RX must not output channels
+      MlinkTxSetQuiet(connectionState != connected);
       mlinkLen = MlinkBuildUplink(mlinkPkt, (uint8_t *)&rc, mlinkPktB, &mlinkHasB);
     }
     else
@@ -986,7 +1062,10 @@ void ICACHE_RAM_ATTR timerCallback()
   {
     // Frame mode: every timer interval is one frame = our uplink, then the RX's downlink on the same channel.
     if (!InBindingMode)
+    {
       OtaNonce++;
+      mlinkFrames++;
+    }
     {
       // seamless rate switch announced in the last uplinks: this frame is the first at the new rate
       const int16_t sw = MlinkSwitchDue(OtaNonce);
@@ -1920,24 +1999,32 @@ void loop()
 #if defined(MLINK) && !defined(MLINK_SWITCH_TEST)
     mlinkAutoRate(millis());
     {
-      // rendezvous: after losing the link on an adapted or pinned rate, go back to the start rate, where the RX looks
-      // first (a pinned rate is re-applied by mlinkAutoRate once connected: acquisition at a slow rate takes minutes,
-      // the sync channel comes round once per FHSS cycle)
-      static uint32_t mlinkDiscSince = 0;
+      // rendezvous: until MLINK_GRACE_MS after the last downlink the TX stays on its rung (the RX keeps hopping there
+      // just as long), then both meet on the most robust rung, the TX from boot too. The RX never searches.
+      // A pinned rate is re-applied by mlinkAutoRate once connected.
       const uint32_t nowMs = millis();
-      const uint8_t meet = config.GetRate();
-      if (OtaIsMlink && connectionState == disconnected && ExpressLRS_currAirRate_Modparams->index != meet)
+      const uint8_t meet = mlinkRendezvousRate();
+      const uint32_t lastDl = LastTLMpacketRecv_Ms;
+      static uint32_t rdvArmMs = 0;
+      if (OtaIsMlink && connectionState == disconnected && ExpressLRS_currAirRate_Modparams->index != meet &&
+          (lastDl == 0 || nowMs - lastDl > MLINK_GRACE_MS))
       {
-        if (!mlinkDiscSince)
-          mlinkDiscSince = nowMs;
-        else if (nowMs - mlinkDiscSince > 1500)
-        {
-          mlinkDiscSince = 0;
-          SetRFLinkRate(meet);
-        }
+        SetRFLinkRate(meet);
+        // the TX hops before each uplink: start one step before the sync channel, so the very first frame is a SYNC
+        // where the RX is parked (otherwise the first pass comes 80 hops later: 12 s at M150)
+        FHSSsetCurrIndex(FHSSgetSequenceCount() - 1);
+        rdvArmMs = nowMs;
       }
-      else
-        mlinkDiscSince = 0;
+      else if (OtaIsMlink && connectionState == disconnected && ExpressLRS_currAirRate_Modparams->index == meet &&
+               nowMs - rdvArmMs > MLINK_RDV_REARM_MS)
+      {
+        // still nobody: the first SYNC may have gone into the same fade. Visit the sync channel again (a SYNC at
+        // least every MLINK_RDV_REARM_MS instead of once per FHSS cycle; 6 s keeps the sync channel's dwell near the
+        // 0.4 s per 32 s hopping limit with ~50 ms SYNCs). Same start as a rate set: nonce 0, one hop before sync.
+        FHSSsetCurrIndex(FHSSgetSequenceCount() - 1);
+        OtaNonce = 0;
+        rdvArmMs = nowMs;
+      }
     }
 #endif
 #if defined(MLINK) && defined(MLINK_SWITCH_TEST)

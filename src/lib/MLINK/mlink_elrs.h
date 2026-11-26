@@ -73,6 +73,8 @@ uint8_t MlinkBuildUplink(uint8_t *pkt, const uint8_t *rcBlock, uint8_t *pktB = n
 // RX: build the downlink answer. linkStats4 = OTA_LinkStats_s. Returns length (never 13).
 uint8_t MlinkBuildDownlink(uint8_t *pkt, const uint8_t *linkStats4, uint8_t *pktB = nullptr, bool *hasB = nullptr);
 void MlinkOnPacket(const uint8_t *pkt, uint8_t len);
+// TX: short uplinks only (no data) while the link is down, so a tentative RX can lock on whole packets
+void MlinkTxSetQuiet(bool quiet);
 uint32_t MlinkRelBacklog();
 // RX: flow gate toward the FC (queues RADIO_STATUS when due). rssi/remRssi as the stock RADIO_STATUS fills them
 void MlinkFlowTick(uint8_t rssi, uint8_t remRssi);

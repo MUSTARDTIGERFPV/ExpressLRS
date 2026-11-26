@@ -74,11 +74,14 @@ expresslrs_rf_pref_params_s ExpressLRS_AirRateRFperf[RATE_MAX] = {
     {8, -112,  7605, 3500, 2500, 11, 5000, SNR_SCALE( 0), SNR_SCALE(8.5)},
     {9, -115, 10798, 4000, 2500,  0, 5000, SNR_SCALE(-1), SNR_SCALE(6.5)}
 #if defined(MLINK)
+#ifndef MLINK_GRACE_MS
+#define MLINK_GRACE_MS 4000 // DisconnectTimeoutMs: the RX keeps hopping this long after the last packet (fades, shadowed turns)
+#endif
    // sensitivities ~3 dB above the mlsim model (as ELRS's own figures relate to it); auto-rate margins are against these
-   ,{10, -107, 17418, 3000, 2500,  6, 5000, SNR_SCALE( 4), SNR_SCALE(9.5)}
-   ,{11, -112, 44780, 3500, 3000,  6, 5000, SNR_SCALE( 2), SNR_SCALE(8.5)}
-   ,{12, -114, 65000, 4000, 4000, 10, 5000, SNR_SCALE( 0), SNR_SCALE(7.5)}
-   ,{13, -117, 65000, 4500, 4500, 10, 5000, SNR_SCALE(-2), SNR_SCALE(6.5)}
+   ,{10, -107, 17418, MLINK_GRACE_MS, 2500,  6, 5000, SNR_SCALE( 4), SNR_SCALE(9.5)}
+   ,{11, -112, 44780, MLINK_GRACE_MS, 3000,  6, 5000, SNR_SCALE( 2), SNR_SCALE(8.5)}
+   ,{12, -114, 65000, MLINK_GRACE_MS, 4000, 10, 5000, SNR_SCALE( 0), SNR_SCALE(7.5)}
+   ,{13, -117, 65000, MLINK_GRACE_MS, 4500, 10, 5000, SNR_SCALE(-2), SNR_SCALE(6.5)}
 #endif
 };
 #endif
