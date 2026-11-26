@@ -52,7 +52,8 @@ def main():
                 except OSError:
                     d = b""
                 if not d:
-                    clients.remove(s)
+                    if s in clients:
+                        clients.remove(s)
                     s.close()
                 else:
                     up.sendall(d)
