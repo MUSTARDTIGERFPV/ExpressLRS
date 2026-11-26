@@ -331,22 +331,6 @@ static uint32_t mlinkBwHz(uint8_t bw)
     return bw == 0x0A ? 1625000 : bw == 0x18 ? 812500 : bw == 0x26 ? 406250 : 203125;
 }
 
-static bool isMlinkRate(uint8_t idx)
-{
-    const expresslrs_mod_settings_s *m = get_elrs_airRateConfig(idx);
-    return m && m->PayloadLength > 13 && RadioBandMod::isB2G4(m->radio_type) && !RadioBandMod::isFLRC(m->radio_type);
-}
-
-// the most robust MLINK rung: where RX and TX meet after a loss (the RX parks there and never searches)
-static uint8_t mlinkRendezvousRate()
-{
-    uint8_t best = 0xFF;
-    for (uint8_t i = 0; i < RATE_MAX; i++)
-        if (isMlinkRate(i) && (best == 0xFF || get_elrs_RFperfParams(i)->RXsensitivity < get_elrs_RFperfParams(best)->RXsensitivity))
-            best = i;
-    return best;
-}
-
 // tables for every MLINK rate (task context), then select this one
 static void mlinkPrepareAll(const expresslrs_mod_settings_s *ModParams)
 {
@@ -1343,22 +1327,11 @@ static bool ICACHE_RAM_ATTR ProcessRfPacket_SYNC(uint32_t const now, OTA_Sync_s 
     DBGW('s');
 #endif
 
-    if (otaSync->otaProtocol == TX_MAVLINK_MODE)
-    {
-        config.SetSerialProtocol(PROTOCOL_MAVLINK);
-    }
-    else if (config.GetSerialProtocol() == PROTOCOL_MAVLINK)
-    {
-        config.SetSerialProtocol(PROTOCOL_CRSF);
-    }
-
-    // Check if otaProtocol has been updated.
-    if (config.IsModified())
-    {
-        deferExecutionMillis(100, [](){
-            reconfigureSerial();
-        });
-    }
+    // The serial protocol is the user's choice and the link never changes it: a MAVLink RX only links with a TX
+    // in MAVLink mode (MLINK) and any other RX only with a TX in Normal mode. A mismatch is no link, not a
+    // silently rewritten FC port.
+    if ((otaSync->otaProtocol == TX_MAVLINK_MODE) != (config.GetSerialProtocol() == PROTOCOL_MAVLINK))
+        return false;
 
     // MLINK: Gemini follows the multi-radio mode in every uplink. Writing the TX's flag into our config here made a
     // mode change a config change, and the loop drops the link to commit it.
@@ -2134,10 +2107,10 @@ static void cycleRfMode(unsigned long now)
         DBGLN("%u", ExpressLRS_currAirRate_Modparams->interval);
 
         // Skip unsupported modes for hardware with only a single LR1121 or with a single RF path
-        // (MLINK: a MAVLink RX only scans the MLINK rates, so it finds a TX after a missed rate switch quickly)
+        // (MLINK: a MAVLink RX only scans the MLINK rates, every other RX only the others)
         while (!isSupportedRFRate(scanIndex % RATE_MAX)
 #if defined(MLINK)
-               || (config.GetSerialProtocol() == PROTOCOL_MAVLINK && !isMlinkRate(scanIndex % RATE_MAX))
+               || ((config.GetSerialProtocol() == PROTOCOL_MAVLINK) != isMlinkRate(scanIndex % RATE_MAX))
 #endif
                )
         {

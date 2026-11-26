@@ -172,6 +172,18 @@ static selectionParameter luaLinkMode = {
     STR_EMPTYSPACE
 };
 
+#if defined(MLINK)
+// MAVLink mode (MLINK): what a TX with two radios does with them; replaces Antenna Mode in that mode
+static constexpr char multiRadioOpts[] = "Off;Redundancy;Speed";
+static selectionParameter luaMultiRadio = {
+    {"Multi-Radio", CRSF_TEXT_SELECTION},
+    0, // value
+    multiRadioOpts,
+    STR_EMPTYSPACE
+};
+extern uint8_t txMultiRadioMode();
+#endif
+
 static selectionParameter luaModelMatch = {
     {"Model Match", CRSF_TEXT_SELECTION},
     0, // value
@@ -769,6 +781,8 @@ static void recalculatePacketRateOptions(int minInterval)
         // Skip modes on a diffrent band
         rateAllowed &= RadioBandMod::isSameBand(rateModParams->radio_type, currentRfBand);
 #endif
+        // MLINK rungs are never offered: MAVLink mode runs them on its own (auto-rate)
+        rateAllowed &= !isMlinkRate(rate);
         const char *semi = strchrnul(pos, ';');
         if (rateAllowed)
         {
@@ -866,6 +880,17 @@ void TXModuleEndpoint::registerParameters()
         setWarningFlag(LUA_FLAG_ERROR_CONNECTED, true);
       }
     });
+#if defined(MLINK)
+    if (isDualRadio())
+    {
+      registerParameter(&luaMultiRadio, [](propertiesCommon *item, uint8_t arg) {
+        // stored in the model's antenna-mode field: Off -> Ant 1, Redundancy -> Gemini, Speed -> Ant 2
+        static const uint8_t toAntenna[] = {1, 0, 2};
+        if (arg < sizeof(toAntenna))
+          config.SetAntennaMode(toAntenna[arg]);
+      });
+    }
+#endif
     if (!firmwareOptions.is_airport)
     {
       registerParameter(&luaModelMatch, [this](propertiesCommon *item, uint8_t arg) {
@@ -1023,6 +1048,16 @@ void TXModuleEndpoint::updateParameters()
     setTextSelectionValue(&luaAntenna, config.GetAntennaMode());
   }
   setTextSelectionValue(&luaLinkMode, config.GetLinkMode());
+#if defined(MLINK)
+  // MAVLink mode is MLINK: auto-rate owns the packet rate, the link owns the telemetry ratio and switch mode, and
+  // Multi-Radio replaces Antenna Mode. Hide what it ignores.
+  LUA_FIELD_VISIBLE(luaAirRate, !isMavlinkMode);
+  LUA_FIELD_VISIBLE(luaTlmRate, !isMavlinkMode);
+  LUA_FIELD_VISIBLE(luaSwitch, !isMavlinkMode);
+  LUA_FIELD_VISIBLE(luaAntenna, !isMavlinkMode);
+  LUA_FIELD_VISIBLE(luaMultiRadio, isMavlinkMode);
+  setTextSelectionValue(&luaMultiRadio, txMultiRadioMode());
+#endif
   updateModelID();
   setTextSelectionValue(&luaModelMatch, (uint8_t)config.GetModelMatch());
   setTextSelectionValue(&luaPower, config.GetPower() - MinPower);

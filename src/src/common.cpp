@@ -215,6 +215,25 @@ expresslrs_rf_pref_params_s * ICACHE_RAM_ATTR get_elrs_RFperfParams(uint8_t inde
     return &ExpressLRS_AirRateRFperf[index];
 }
 
+#if defined(MLINK)
+bool ICACHE_RAM_ATTR isMlinkRate(uint8_t index)
+{
+    if (index >= RATE_MAX)
+        return false;
+    const expresslrs_mod_settings_s *m = &ExpressLRS_AirRateConfig[index];
+    return m->PayloadLength > 13 && RadioBandMod::isB2G4(m->radio_type) && !RadioBandMod::isFLRC(m->radio_type);
+}
+
+uint8_t mlinkRendezvousRate()
+{
+    uint8_t best = 0xFF;
+    for (uint8_t i = 0; i < RATE_MAX; i++)
+        if (isMlinkRate(i) && (best == 0xFF || ExpressLRS_AirRateRFperf[i].RXsensitivity < ExpressLRS_AirRateRFperf[best].RXsensitivity))
+            best = i;
+    return best;
+}
+#endif
+
 uint8_t get_elrs_HandsetRate_max(uint8_t rateIndex, uint32_t minInterval)
 {
     while (rateIndex < RATE_MAX)
@@ -222,7 +241,8 @@ uint8_t get_elrs_HandsetRate_max(uint8_t rateIndex, uint32_t minInterval)
         expresslrs_mod_settings_s const * const ModParams = &ExpressLRS_AirRateConfig[rateIndex];
         // Handset interval = time between packets from handset, which is expected to be air rate * number of times it is sent
         uint32_t handsetInterval = ModParams->interval * ModParams->numOfSends;
-        if (handsetInterval >= minInterval && isSupportedRFRate(rateIndex))
+        // never an MLINK rung: those are only reached through the MAVLink link mode
+        if (handsetInterval >= minInterval && isSupportedRFRate(rateIndex) && !isMlinkRate(rateIndex))
             break;
         ++rateIndex;
     }

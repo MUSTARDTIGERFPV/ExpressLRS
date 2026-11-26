@@ -350,3 +350,12 @@ bool isSupportedRFRate(uint8_t index);
 #else
 inline bool isSupportedRFRate(uint8_t index) { return true; }
 #endif
+
+#if defined(MLINK)
+// MLINK rungs belong to the MAVLink link mode only: auto-rate picks them, the user never does
+bool isMlinkRate(uint8_t index);
+// the most robust MLINK rung: where TX and RX start and meet after a loss; 0xFF if there is none
+uint8_t mlinkRendezvousRate();
+#else
+inline bool isMlinkRate(uint8_t index) { return false; }
+#endif

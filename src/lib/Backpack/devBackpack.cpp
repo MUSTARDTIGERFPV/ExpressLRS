@@ -380,6 +380,13 @@ void sendCRSFTelemetryToBackpack(const uint8_t *data)
     MSP::sendPacket(&packet, BackpackOrLogStrm); // send to tx-backpack as MSP
 }
 
+void sendMAVLinkRawToBackpack(const uint8_t *data, uint16_t len)
+{
+    if (config.GetBackpackDisable() || config.GetBackpackTlmMode() == BACKPACK_TELEM_MODE_OFF)
+        return;
+    BackpackOrLogStrm->write(data, len);
+}
+
 void sendMAVLinkTelemetryToBackpack(const uint8_t *data)
 {
     if (config.GetBackpackDisable() || config.GetBackpackTlmMode() == BACKPACK_TELEM_MODE_OFF)
