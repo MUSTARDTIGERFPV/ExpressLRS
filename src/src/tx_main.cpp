@@ -583,6 +583,9 @@ static void ICACHE_RAM_ATTR mlinkApplyRadioRate(uint8_t idx)
 #ifndef MLINK_AR_EARLY_MIN
 #define MLINK_AR_EARLY_MIN 20 // early phase: frames of evidence (since connecting or the last switch) before a verdict
 #endif
+#ifndef MLINK_AR_EARLY_MIN_SLOW
+#define MLINK_AR_EARLY_MIN_SLOW 8 // ...or this many over at least 1 s (slow rungs)
+#endif
 #ifndef MLINK_AR_EARLY_LQ
 #define MLINK_AR_EARLY_LQ 90  // early phase: delivered share (both ways) needed to jump up
 #endif
@@ -650,7 +653,7 @@ static void mlinkAutoRate(uint32_t now)
   // span rate switches. Until 100 frames have passed since connecting, judge on what happened since the connect or
   // the last rate change instead: share of frames whose downlink arrived, times share of those whose RX got our
   // uplink. No verdict before MLINK_AR_EARLY_MIN frames of evidence.
-  static uint32_t connFrames = 0, baseConn = 0, baseFrames = 0, baseDl = 0, baseAck = 0;
+  static uint32_t connFrames = 0, baseConn = 0, baseFrames = 0, baseDl = 0, baseAck = 0, baseMs = 0;
   static uint8_t baseRate = 0xFF;
   if (baseConn != connectedSince)
   {
@@ -661,15 +664,18 @@ static void mlinkAutoRate(uint32_t now)
   if (baseRate != ExpressLRS_currAirRate_Modparams->index)
   {
     baseRate = ExpressLRS_currAirRate_Modparams->index;
-    baseFrames = mlinkFrames; baseDl = mlinkDlA; baseAck = mlinkAckGot;
+    baseFrames = mlinkFrames; baseDl = mlinkDlA; baseAck = mlinkAckGot; baseMs = now;
   }
   const bool early = mlinkFrames - connFrames < 100;
   if (early)
   {
     const uint32_t f = mlinkFrames - baseFrames, d = mlinkDlA - baseDl, a = mlinkAckGot - baseAck;
-    if (f < MLINK_AR_EARLY_MIN || d == 0)
+    // enough evidence: MLINK_AR_EARLY_MIN frames, or on a slow rung MLINK_AR_EARLY_MIN_SLOW frames over at least a
+    // second (20 frames are 3 s at M150; a wrong jump costs one quick step back down)
+    const bool enough = f >= MLINK_AR_EARLY_MIN || (f >= MLINK_AR_EARLY_MIN_SLOW && now - baseMs >= 1000);
+    if (!enough || d == 0)
     {
-      if (f >= MLINK_AR_EARLY_MIN)
+      if (enough)
         lq = 0; // frames went out and nothing came back
       else
         return;

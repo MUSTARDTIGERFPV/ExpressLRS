@@ -1,0 +1,19 @@
+{"scenario": "both", "rep": 0, "t_conn_tx": 11.0, "t_conn_rx": 10.8, "t_m20": 13.9, "tx_seq": ["cs5/r10", "cs2/r10", "cs3/r13", "cs0/r13", "cs0/r10"]}
+{"scenario": "both", "rep": 1, "t_conn_tx": 10.9, "t_conn_rx": 10.8, "t_m20": 13.9, "tx_seq": ["cs5/r10", "cs2/r10", "cs3/r13", "cs0/r13", "cs0/r10"]}
+{"scenario": "both", "rep": 2, "t_conn_tx": 9.9, "t_conn_rx": 9.8, "t_m20": 13.9, "tx_seq": ["cs5/r10", "cs2/r10", "cs3/r13", "cs0/r13", "cs0/r10"]}
+{"scenario": "rx", "rep": 0, "t_conn_tx": 8.2, "t_conn_rx": 8.7, "t_m20": 12.2, "tx_seq": ["cs0/r10", "cs3/r10", "cs3/r13", "cs0/r13", "cs0/r10"]}
+{"scenario": "rx", "rep": 1, "t_conn_tx": 8.0, "t_conn_rx": 8.7, "t_m20": 12.0, "tx_seq": ["cs3/r10", "cs3/r13", "cs0/r13", "cs0/r10"]}
+{"scenario": "rx", "rep": 2, "t_conn_tx": 8.0, "t_conn_rx": 8.7, "t_m20": 12.0, "tx_seq": ["cs3/r10", "cs3/r13", "cs0/r13", "cs0/r10"]}
+{"scenario": "tx", "rep": 0, "t_conn_tx": 10.9, "t_conn_rx": 1.9, "t_m20": 14.0, "tx_seq": ["cs5/r10", "cs2/r10", "cs3/r13", "cs0/r13", "cs0/r10"]}
+{"scenario": "tx", "rep": 1, "t_conn_tx": 10.9, "t_conn_rx": 1.9, "t_m20": 13.9, "tx_seq": ["cs5/r10", "cs2/r10", "cs3/r13", "cs0/r13", "cs0/r10"]}
+{"scenario": "tx", "rep": 2, "t_conn_tx": 10.9, "t_conn_rx": 1.9, "t_m20": 13.9, "tx_seq": ["cs5/r10", "cs2/r10", "cs3/r13", "cs0/r13", "cs0/r10"]}
+{"scenario": "fade2", "rep": 0, "t_conn_tx": 3.2, "t_conn_rx": 1.9, "t_m20": 3.2, "tx_seq": ["cs0/r10", "cs3/r10", "cs0/r10"]}
+{"scenario": "fade2", "rep": 1, "t_conn_tx": 2.4, "t_conn_rx": 1.1, "t_m20": 2.4, "tx_seq": ["cs0/r10", "cs3/r10", "cs0/r10"]}
+{"scenario": "fade2", "rep": 2, "t_conn_tx": 2.6, "t_conn_rx": 1.3, "t_m20": 2.6, "tx_seq": ["cs3/r10", "cs0/r10"]}
+{"scenario": "fade8", "rep": 0, "t_conn_tx": 13.2, "t_conn_rx": 2.0, "t_m20": 16.2, "tx_seq": ["cs0/r10", "cs3/r10", "cs3/r13", "cs0/r13", "cs0/r10"]}
+{"scenario": "fade8", "rep": 1, "t_conn_tx": 13.2, "t_conn_rx": 1.9, "t_m20": 16.2, "tx_seq": ["cs0/r10", "cs3/r10", "cs3/r13", "cs0/r13", "cs0/r10"]}
+{"scenario": "fade8", "rep": 2, "t_conn_tx": 13.2, "t_conn_rx": 1.9, "t_m20": 17.2, "tx_seq": ["cs0/r10", "cs3/r10", "cs3/r13", "cs0/r13", "cs0/r10"]}
+{"scenario": "fade15", "rep": 0, "t_conn_tx": 19.2, "t_conn_rx": 1.9, "t_m20": 22.2, "tx_seq": ["cs0/r10", "cs3/r10", "cs3/r13", "cs0/r13", "cs0/r10"]}
+{"scenario": "fade15", "rep": 1, "t_conn_tx": 19.2, "t_conn_rx": 1.9, "t_m20": 22.2, "tx_seq": ["cs0/r10", "cs3/r10", "cs3/r13", "cs0/r13", "cs0/r10"]}
+{"scenario": "fade15", "rep": 2, "t_conn_tx": 19.2, "t_conn_rx": 1.9, "t_m20": 23.2, "tx_seq": ["cs0/r10", "cs3/r10", "cs3/r13", "cs0/r13", "cs0/r10"]}
+DONE
