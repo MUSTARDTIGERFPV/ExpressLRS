@@ -18,10 +18,24 @@ class Pipe:
         self.sock = None
         self.n_in = self.n_out = 0
         self.text = bytearray()
+        self.rs = {}  # RADIO_STATUS txbuf -> count, radio -> tcp (air side: the flow gate's reports)
+        self.mp = None
 
     def from_radio(self, d):
         # forward everything; also scrape '#...\n' bench lines that the firmware prints between frames
         self.n_in += len(d)
+        if self.name == "air":
+            if self.mp is None:
+                from pymavlink.dialects.v20 import ardupilotmega as mav
+                self.mp = mav.MAVLink(None); self.mp.robust_parsing = True
+            try:
+                for m in self.mp.parse_buffer(d) or []:
+                    if m.get_msgId() == 109:
+                        self.rs[m.txbuf] = self.rs.get(m.txbuf, 0) + 1
+                        if self.log and m.txbuf < 50:
+                            self.log.write(f"{time.time():.3f} air #BRS txbuf={m.txbuf}\n")
+            except Exception:
+                pass
         if self.sock:
             try:
                 self.sock.sendall(d)
@@ -62,6 +76,10 @@ def main():
     ap.add_argument("--listen", type=int, default=5820)
     ap.add_argument("--baud", type=int, default=460800)
     ap.add_argument("--log", default="bridge.log")
+    # SITL's serial port is TCP with no baud limit: ArduPilot can dump a whole FTP burst (~500 KB) into the socket
+    # before any RADIO_STATUS comes back, which a real FC UART (tx buffer ~1 KB) can't. Pace SITL -> RX like a UART:
+    # small socket buffer, read only when the COM driver queue is nearly empty.
+    ap.add_argument("--no-fc-pace", action="store_true")
     a = ap.parse_args()
     log = open(a.log, "a", encoding="utf-8")
     pipes = []
@@ -70,7 +88,11 @@ def main():
         s.dtr = False; s.rts = False  # don't hold the ESP32 in reset
         p = Pipe("air", s, log)
         h, port = a.sitl.split(":")
-        p.sock = socket.create_connection((h, int(port)))
+        p.sock = socket.socket()
+        if not a.no_fc_pace:
+            p.sock.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 2048)
+        p.sock.connect((h, int(port)))
+        p.pace = not a.no_fc_pace
         p.sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
         pipes.append(p)
     gnd = None
@@ -87,8 +109,10 @@ def main():
         threading.Thread(target=serial_reader, args=(p,), daemon=True).start()
     last = time.time()
     while True:
-        rl = [p.sock for p in pipes if p.sock] + ([srv] if gnd else [])
-        r, _, _ = select.select(rl, [], [], 0.05)
+        rl = [p.sock for p in pipes if p.sock and not (getattr(p, "pace", False) and p.ser.out_waiting > 128)]
+        rl += [srv] if gnd else []
+        throttled = any(p.sock and getattr(p, "pace", False) and p.sock not in rl for p in pipes)
+        r, _, _ = select.select(rl, [], [], 0.001 if throttled else 0.05)
         for x in r:
             if gnd and x is srv:
                 c, _ = srv.accept()
@@ -97,7 +121,7 @@ def main():
                 continue
             p = next(p for p in pipes if p.sock is x)
             try:
-                d = x.recv(4096)
+                d = x.recv(128 if getattr(p, "pace", False) else 4096)
             except OSError:
                 d = b""
             if not d:
@@ -110,7 +134,9 @@ def main():
             p.ser.write(d)
         if time.time() - last > 5:
             last = time.time()
-            print(" | ".join(f"{p.name}: radio->tcp {p.n_in} tcp->radio {p.n_out}" for p in pipes), flush=True)
+            print(" | ".join(f"{p.name}: radio->tcp {p.n_in} tcp->radio {p.n_out} rs={p.rs}" for p in pipes), flush=True)
+            if log:
+                log.write(f"{time.time():.3f} bridge #BRG " + " ".join(f"{p.name} in={p.n_in} out={p.n_out} rs={p.rs}" for p in pipes) + "\n"); log.flush()
 
 
 if __name__ == "__main__":
