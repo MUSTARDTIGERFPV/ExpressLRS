@@ -1731,7 +1731,17 @@ static void setupSerial()
     #endif
     // ARDUINO_CORE_INVERT_FIX PT2 end
 
+#if defined(MLINK)
+    // MLINK MAVLink: the FC streams at full UART rate during FTP/param bursts. Arduino's default 256-byte ring and
+    // 120/128 FIFO-full threshold overrun under radio-ISR latency (bench: 1-5 bad frames/s at 460800).
+    if (mavlinkSerialOutput)
+        Serial.setRxBufferSize(4096);
+#endif
     Serial.begin(serialBaud, serialConfig, GPIO_PIN_RCSIGNAL_RX, GPIO_PIN_RCSIGNAL_TX, invert);
+#if defined(MLINK)
+    if (mavlinkSerialOutput)
+        Serial.setRxFIFOFull(32);
+#endif
 #endif
 
     if (firmwareOptions.is_airport)
