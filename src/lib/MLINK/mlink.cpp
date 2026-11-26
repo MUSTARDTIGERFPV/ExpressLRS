@@ -726,6 +726,8 @@ void MlinkEndpoint::ingress(const uint8_t *d, uint32_t n, uint32_t now)
         uint8_t rel;
         uint32_t key;
         st.framesIn++;
+#if !defined(ARDUINO) || defined(BENCH_STATS)
+        // bench: COMMAND_LONG 31010..31013 to component 68 (rate pin, injected loss, burst source, multi-radio)
         if (f[0] == 0xFD && f[7] == 76 && f[8] == 0 && f[9] == 0 && f[1] >= 32 && f[10 + 31] == 68)
         {
             const uint16_t cmd = f[10 + 28] | (f[10 + 29] << 8);
@@ -748,6 +750,7 @@ void MlinkEndpoint::ingress(const uint8_t *d, uint32_t n, uint32_t now)
                 return; // ours, not the FC's
             }
         }
+#endif
         uint16_t rl = mlinkEncodeRecord(f, len, rec, rel, key, st);
         if (!rl)
             return;

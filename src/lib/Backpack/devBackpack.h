@@ -42,5 +42,6 @@ void sendCRSFTelemetryToBackpack(const uint8_t *data);
  * @param data the MAVLink telemetry packet to send.
  */
 void sendMAVLinkTelemetryToBackpack(const uint8_t *data);
+void sendMAVLinkRawToBackpack(const uint8_t *data, uint16_t len);
 
 extern device_t Backpack_device;

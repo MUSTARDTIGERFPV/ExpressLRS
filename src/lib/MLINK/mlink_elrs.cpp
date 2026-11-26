@@ -216,6 +216,7 @@ static volatile bool mrLocalDual = false, mrPeerDual = true;
 static volatile uint32_t mrRxB = 0, mrTxB = 0;   // B packets received / sent (bench)
 void MlinkMrInit(bool localDual) { mrLocalDual = localDual; }
 void MlinkMrSetPeerDual(bool peerDual) { mrPeerDual = peerDual; }
+void MlinkMrRequest(uint8_t mode) { if (mode <= MLINK_MR_SPEED) mrReq = mode; }
 uint8_t ICACHE_RAM_ATTR MlinkMrMode() { return (mrLocalDual && mrPeerDual && mrReq <= MLINK_MR_SPEED) ? mrReq : MLINK_MR_OFF; }
 uint8_t MlinkMrRequested() { return mrReq; }
 MlinkMrStats MlinkMrStatsGet() { return MlinkMrStats{MlinkMrMode(), mrReq, mrTxB, mrRxB}; }

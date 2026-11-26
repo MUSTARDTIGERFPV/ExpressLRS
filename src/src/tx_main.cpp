@@ -136,6 +136,20 @@ device_affinity_t ui_devices[] = {
 
 static bool diversityAntennaState = LOW;
 
+#if defined(MLINK)
+// MAVLink mode's multi-radio setting shares the model's antenna-mode field (both say what two radios do):
+// Gemini <-> Redundancy, Ant 1 <-> Off, Ant 2 <-> Speed
+uint8_t txMultiRadioMode()
+{
+  switch (config.GetAntennaMode())
+  {
+  case 1: return MLINK_MR_OFF;
+  case 2: return MLINK_MR_SPEED;
+  default: return MLINK_MR_REDUNDANCY;
+  }
+}
+#endif
+
 static bool inGeminiMode()
 {
 #if defined(MLINK)
@@ -459,10 +473,12 @@ expresslrs_tlm_ratio_e ICACHE_RAM_ATTR UpdateTlmRatioEffective()
   return retVal;
 }
 
+uint8_t txConfiguredRate();
+
 void ICACHE_RAM_ATTR GenerateSyncPacketData(OTA_Sync_s * const syncPtr)
 {
   const uint8_t SwitchEncMode = config.GetSwitchMode();
-  uint8_t Index = (syncSpamCounter) ? config.GetRate() : ExpressLRS_currAirRate_Modparams->index;
+  uint8_t Index = (syncSpamCounter) ? txConfiguredRate() : ExpressLRS_currAirRate_Modparams->index;
 #if defined(MLINK)
   // MLINK has no user-chosen rate: a SYNC always names the rung on the air, or the RX drops its lock to follow it
   if (OtaIsMlink)
@@ -500,6 +516,20 @@ void ICACHE_RAM_ATTR GenerateSyncPacketData(OTA_Sync_s * const syncPtr)
   }
 }
 
+// The rate to run from the config. MAVLink link mode is MLINK: it starts on the rendezvous rung and auto-rate is
+// the only thing that moves it. The stored rate belongs to Normal mode and is kept for when the user goes back
+// (an MLINK rung stored by an older build falls back to 250 Hz).
+uint8_t txConfiguredRate()
+{
+#if defined(MLINK)
+  if (config.GetLinkMode() == TX_MAVLINK_MODE && mlinkRendezvousRate() != 0xFF)
+    return mlinkRendezvousRate();
+  if (isMlinkRate(config.GetRate()))
+    return enumRatetoIndexSafe(RATE_LORA_2G4_250HZ);
+#endif
+  return config.GetRate();
+}
+
 uint8_t adjustPacketRateForBaud(const uint8_t rateIndex)
 {
   return get_elrs_HandsetRate_max(rateIndex, handset->getMinPacketInterval());
@@ -519,22 +549,6 @@ static uint32_t mlinkBwHz(uint8_t bw)
 {
     // SX1280 LoRa bandwidth codes
     return bw == 0x0A ? 1625000 : bw == 0x18 ? 812500 : bw == 0x26 ? 406250 : 203125;
-}
-
-static bool isMlinkRate(uint8_t idx)
-{
-    const expresslrs_mod_settings_s *m = get_elrs_airRateConfig(idx);
-    return m && m->PayloadLength > 13 && RadioBandMod::isB2G4(m->radio_type) && !RadioBandMod::isFLRC(m->radio_type);
-}
-
-// the most robust MLINK rung: where TX and RX meet after a loss, and where the TX starts
-static uint8_t mlinkRendezvousRate()
-{
-  uint8_t best = 0xFF;
-  for (uint8_t i = 0; i < RATE_MAX; i++)
-    if (isMlinkRate(i) && (best == 0xFF || get_elrs_RFperfParams(i)->RXsensitivity < get_elrs_RFperfParams(best)->RXsensitivity))
-      best = i;
-  return best == 0xFF ? config.GetRate() : best;
 }
 
 // tables for every MLINK rate (task context), then select this one
@@ -797,6 +811,7 @@ void SetRFLinkRate(uint8_t index) // Set speed of RF link
     {
         MlinkInit(true);
         MlinkMrInit(isDualRadio());
+        MlinkMrRequest(txMultiRadioMode());
         mlinkPrepareAll(ModParams);
     }
 #endif
@@ -1154,8 +1169,10 @@ static void UARTconnected()
   webserverPreventAutoStart = true;
   rfModeLastChangedMS = millis(); // force syncspam on first packets
 
-  auto index = adjustPacketRateForBaud(config.GetRate());
-  config.SetRate(index);
+  // the stored rate is Normal mode's: never an MLINK rung (an older build may have stored one)
+  auto index = adjustPacketRateForBaud(isMlinkRate(config.GetRate()) ? enumRatetoIndexSafe(RATE_LORA_2G4_250HZ) : config.GetRate());
+  if (index < RATE_MAX)
+    config.SetRate(index);
   if (connectionState == noCrossfire || connectionState < MODE_STATES)
   {
     // When CRSF first connects, always go into a brief delay before
@@ -1195,7 +1212,13 @@ static void ChangeRadioParams()
 {
   ModelUpdatePending = false;
   ResetPower(); // Call before SetRFLinkRate(). The LR1121 Radio lib can now set the correct output power in Config().
-  SetRFLinkRate(config.GetRate());
+#if defined(MLINK)
+  MlinkMrRequest(txMultiRadioMode());
+  // MLINK: a config change (power, multi-radio, model) leaves the rung alone, auto-rate owns it
+  if (OtaIsMlink && config.GetLinkMode() == TX_MAVLINK_MODE)
+    return;
+#endif
+  SetRFLinkRate(txConfiguredRate());
   LbtEnableIfRequired();
 }
 
@@ -1477,7 +1500,7 @@ static void ExitBindingMode()
 
   UARTconnected();
 
-  SetRFLinkRate(config.GetRate()); //return to original rate
+  SetRFLinkRate(txConfiguredRate()); //return to original rate
 
   DBGLN("Exiting binding mode");
 }
@@ -1615,9 +1638,16 @@ static void HandleUARTin()
       // If the TX is in Mavlink mode, push the bytes into the fifo buffer
       if (config.GetLinkMode() == TX_MAVLINK_MODE)
       {
+#if defined(MLINK)
+        if (OtaIsMlink)
+          MlinkSerialIn(buf, size);
+        else
+#endif
+        {
         uartInputBuffer.lock();
         uartInputBuffer.pushBytes(buf, size);
         uartInputBuffer.unlock();
+        }
 
         // The TX is in MAVLink mode and receiving data from the Backpack,
         // start the radio since the user might be operating the module as a standalone unit without a handset.
@@ -1879,8 +1909,7 @@ void setup()
 
     config.Load(); // Load the stored values from eeprom
 #if defined(MLINK_FORCE_RATE)
-    config.SetRate(MLINK_FORCE_RATE);
-    config.SetLinkMode(TX_MAVLINK_MODE);
+    config.SetLinkMode(TX_MAVLINK_MODE); // bench: MAVLink link mode = MLINK
 #endif
 
     Radio.currFreq = FHSSgetInitialFreq(); //set frequency first or an error will occur!!!
@@ -2078,7 +2107,11 @@ void loop()
       uint8_t mb[256];
       uint16_t mn;
       while ((mn = MlinkSerialOut(mb, sizeof(mb))) > 0)
+      {
         TxUSB->write(mb, mn);
+        if (TxUSB != BackpackOrLogStrm)
+          sendMAVLinkRawToBackpack(mb, mn);
+      }
     }
 #endif
     if (DataDlReceiver.HasFinishedData())
