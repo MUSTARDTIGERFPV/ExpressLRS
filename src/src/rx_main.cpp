@@ -2668,6 +2668,28 @@ void loop()
     }
 
     uint8_t nextPlayloadSize = 0;
+#if defined(MLINK)
+    if (OtaIsMlink)
+    {
+        // no stubborn data packets on MLINK: our CRSF to the TX side (Lua parameters, device info) rides the
+        // reliable lane. Plain telemetry (link stats etc., type < DEVICE_PING) is already in the MLINK header.
+        uint8_t cf[CRSF_MAX_PACKET_LEN];
+        uint8_t cn;
+        while (otaConnector.GetNextPayload(&cn, cf))
+        {
+            if (cf[CRSF_TELEMETRY_TYPE_INDEX] >= CRSF_FRAMETYPE_DEVICE_PING)
+                MlinkCrsfSend(cf, cn);
+        }
+        while ((cn = MlinkCrsfRecv(cf, sizeof(cf))) > 0)
+        {
+            if (cn == 1 && cf[0] == MSP_ELRS_SET_RX_WIFI_MODE)
+                deferExecutionMillis(500, []() { setWifiUpdateMode(); });
+            else if (cn >= CRSF_FRAME_NOT_COUNTED_BYTES + 2 && cn == cf[CRSF_TELEMETRY_LENGTH_INDEX] + CRSF_FRAME_NOT_COUNTED_BYTES)
+                crsfRouter.processMessage(&otaConnector, (crsf_header_t *)cf);
+        }
+    }
+    else
+#endif
     if (!DataDlSender.IsActive() && otaConnector.GetNextPayload(&nextPlayloadSize, DataDlBuffer))
     {
         DataDlSender.SetDataToTransmit(DataDlBuffer, nextPlayloadSize);

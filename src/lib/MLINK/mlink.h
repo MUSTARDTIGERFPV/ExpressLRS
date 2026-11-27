@@ -3,7 +3,7 @@
 //
 // Data plane, per direction:
 //  - MAVLink frames are parsed on ingress and re-encoded as compact "records"
-//      [code 1B (msg table index; 0xFF = escape + 3B msgid, 0xFE = raw frame + 2B len)]
+//      [code 1B (msg table index; 0xFF = escape + 3B msgid, 0xFE = raw frame + 2B len, 0xFD = CRSF frame + 1B len)]
 //      [pair 1B (static sys/comp table; 0xFF = escape + 2B)] [len 1B] [payload]
 //    The far end rebuilds MAVLink v2 with its own seq and a fresh CRC (CRC_EXTRA from the table).
 //  - Reliable class (params, missions, commands, FTP, STATUSTEXT, ...): ordered byte stream of records,
@@ -43,6 +43,8 @@
 #endif
 #define MLINK_REL_RX_BUF 2048
 #define MLINK_EGRESS_BUF 4096
+#define MLINK_REC_CRSF 0xFD  // record: [0xFD][len][CRSF frame], ELRS's own CRSF (RX Lua, device info, MSP) on the reliable lane
+#define MLINK_CRSF_IN_BUF 512
 
 // chunk kinds inside a packet body
 #define MLINK_CHUNK_END 0x00
@@ -434,6 +436,10 @@ public:
     // reliable lane dead: every new segment looked like an old duplicate). 0 = never set (host tools): no announcing.
     void setSession(uint8_t s) { mySess = s; sessAcked = (s == 0); }
     uint32_t sessResets = 0;
+    // CRSF frames for the radios themselves (RX parameters, device info, MSP commands): queued on the reliable
+    // lane's priority side; received ones wait in crsfIn as [len][frame] until the glue takes them
+    bool sendCrsf(const uint8_t *frame, uint8_t len);
+    uint8_t recvCrsf(uint8_t *out, uint8_t max);
     uint8_t sessMine() const { return mySess; }
     uint8_t sessPeer() const { return peerSess; }
     bool sessIsAcked() const { return sessAcked; }
@@ -464,6 +470,7 @@ private:
     uint8_t scrA[300], scrB[300];
     MlinkEgress eg;
     MlinkRing<MLINK_EGRESS_BUF> egress;
+    MlinkRing<MLINK_CRSF_IN_BUF> crsfIn;
 };
 
 uint8_t mlinkBacklogEncode(uint32_t bytes);
