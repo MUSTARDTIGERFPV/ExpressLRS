@@ -77,7 +77,7 @@ uint16_t mlinkEncodeRecord(const uint8_t *f, uint16_t len, uint8_t *rec, uint8_t
     const MlinkMsgInfo &mi = MLINK_MSGS[idx];
     uint8_t plen = f[1], sys = f[5], comp = f[6];
     uint16_t p = 0;
-    if (idx < 0xFE)
+    if (idx < MLINK_REC_CRSF) // 0xFD..0xFF are record kinds, not table indices
         rec[p++] = (uint8_t)idx;
     else
     {
@@ -125,6 +125,13 @@ uint16_t mlinkRecordLen(const uint8_t *r, uint16_t avail)
         if (avail < 3)
             return 0;
         uint16_t l = 3 + (r[1] | (r[2] << 8));
+        return avail >= l ? l : 0;
+    }
+    if (r[0] == MLINK_REC_CRSF)
+    {
+        if (avail < 2)
+            return 0;
+        uint16_t l = 2 + r[1];
         return avail >= l ? l : 0;
     }
     if (r[0] == 0xFF)
@@ -916,6 +923,17 @@ void MlinkEndpoint::deliverLane(MlinkRing<MLINK_REL_RX_BUF> &ring)
     for (;;)
     {
         uint16_t n = ring.peek(tmp, sizeof(scrA));
+        if (n && tmp[0] == MLINK_REC_CRSF)
+        {
+            const uint16_t rl = mlinkRecordLen(tmp, n);
+            if (!rl)
+                return;
+            if (crsfIn.free() < rl - 1)
+                return; // glue slow; leave it queued
+            crsfIn.push(tmp + 1, rl - 1); // [len][frame]
+            ring.drop(rl);
+            continue;
+        }
         uint16_t fl = 0;
         uint16_t used = eg.decode(tmp, n, f, fl);
         if (!used)
@@ -926,6 +944,31 @@ void MlinkEndpoint::deliverLane(MlinkRing<MLINK_REL_RX_BUF> &ring)
         st.framesOut++;
         ring.drop(used);
     }
+}
+
+bool MlinkEndpoint::sendCrsf(const uint8_t *frame, uint8_t len)
+{
+    uint8_t rec[2 + 255];
+    rec[0] = MLINK_REC_CRSF;
+    rec[1] = len;
+    memcpy(rec + 2, frame, len);
+    return relTx.push(rec, (uint16_t)(len + 2), false);
+}
+
+uint8_t MlinkEndpoint::recvCrsf(uint8_t *out, uint8_t max)
+{
+    uint8_t len;
+    if (!crsfIn.size() || !crsfIn.peek(&len, 1) || crsfIn.size() < 1u + len)
+        return 0;
+    crsfIn.drop(1);
+    if (len > max)
+    {
+        crsfIn.drop(len); // never fits the caller: drop it
+        return 0;
+    }
+    crsfIn.peek(out, len);
+    crsfIn.drop(len);
+    return len;
 }
 
 void MlinkEndpoint::deliverRel()

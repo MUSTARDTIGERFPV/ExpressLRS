@@ -596,6 +596,26 @@ void MlinkSerialIn(const uint8_t *d, uint32_t n)
     }
 }
 
+bool MlinkCrsfSend(const uint8_t *frame, uint8_t len)
+{
+    if (!mlinkEp)
+        return false;
+    MLINK_LOCK();
+    const bool ok = mlinkEp->sendCrsf(frame, len);
+    MLINK_UNLOCK();
+    return ok;
+}
+
+uint8_t MlinkCrsfRecv(uint8_t *frame, uint8_t max)
+{
+    if (!mlinkEp)
+        return 0;
+    MLINK_LOCK();
+    const uint8_t n = mlinkEp->recvCrsf(frame, max);
+    MLINK_UNLOCK();
+    return n;
+}
+
 uint16_t MlinkSerialOut(uint8_t *d, uint16_t max)
 {
     if (!mlinkEp)

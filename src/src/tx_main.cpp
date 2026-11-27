@@ -1441,6 +1441,13 @@ void SetSyncSpam()
 static void SendRxWiFiOverMSP()
 {
   MSPDataPackage[0] = MSP_ELRS_SET_RX_WIFI_MODE;
+#if defined(MLINK)
+  if (OtaIsMlink)
+  {
+    MlinkCrsfSend(MSPDataPackage, 1); // the RX takes a 1-byte record as this command
+    return;
+  }
+#endif
   DataUlSender.SetDataToTransmit(MSPDataPackage, 1);
 }
 
@@ -2129,6 +2136,17 @@ void loop()
         TxUSB->write(mb, mn);
         if (TxUSB != BackpackOrLogStrm)
           sendMAVLinkRawToBackpack(mb, mn);
+      }
+      // the RX's own CRSF (Lua parameters, device info) arrives on MLINK's reliable lane
+      uint8_t cf[CRSF_MAX_PACKET_LEN];
+      uint8_t cn;
+      while ((cn = MlinkCrsfRecv(cf, sizeof(cf))) > 0)
+      {
+        if (cn >= CRSF_FRAME_NOT_COUNTED_BYTES + 2 && cn == cf[CRSF_TELEMETRY_LENGTH_INDEX] + CRSF_FRAME_NOT_COUNTED_BYTES)
+        {
+          crsfRouter.processMessage(&otaConnector, (crsf_header_t *)cf);
+          sendCRSFTelemetryToBackpack(cf);
+        }
       }
     }
 #endif

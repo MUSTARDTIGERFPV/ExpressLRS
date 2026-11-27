@@ -66,6 +66,9 @@ bool MlinkCrcOk(const uint8_t *pkt, uint8_t len);
 // serial side, from the main loop (takes the lock in small pieces)
 void MlinkSerialIn(const uint8_t *d, uint32_t n);
 uint16_t MlinkSerialOut(uint8_t *d, uint16_t max);
+// the radios' own CRSF (RX Lua parameters, device info, MSP commands) over the reliable lane
+bool MlinkCrsfSend(const uint8_t *frame, uint8_t len);
+uint8_t MlinkCrsfRecv(uint8_t *frame, uint8_t max);
 
 // radio side, from ISRs
 // TX: build an uplink. rcBlock = the 11-byte OTA8 RC block (byte 0 carries the packet type). Returns length.

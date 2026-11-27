@@ -2,6 +2,9 @@
 
 #include "common.h"
 #include "stubborn_sender.h"
+#if defined(MLINK)
+#include "mlink_elrs.h"
+#endif
 
 extern StubbornSender DataUlSender;
 
@@ -62,6 +65,14 @@ void TXOTAConnector::forwardMessage(const crsf_header_t *message)
     if (connectionState == connected)
     {
         const uint8_t length = message->frame_size + 2;
+#if defined(MLINK)
+        if (OtaIsMlink)
+        {
+            // MLINK has no stubborn data packets: the frame rides the reliable lane (retransmitted, in order)
+            MlinkCrsfSend((const uint8_t *)message, length);
+            return;
+        }
+#endif
         if (length > ELRS_DATA_UL_BUFFER)
         {
             return;
