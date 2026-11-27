@@ -112,7 +112,10 @@ def main():
         rl = [p.sock for p in pipes if p.sock and not (getattr(p, "pace", False) and p.ser.out_waiting > 128)]
         rl += [srv] if gnd else []
         throttled = any(p.sock and getattr(p, "pace", False) and p.sock not in rl for p in pipes)
-        r, _, _ = select.select(rl, [], [], 0.001 if throttled else 0.05)
+        if rl:
+            r, _, _ = select.select(rl, [], [], 0.001 if throttled else 0.05)
+        else:  # Windows select() rejects an empty list (air paced, no ground)
+            time.sleep(0.001); r = []
         for x in r:
             if gnd and x is srv:
                 c, _ = srv.accept()

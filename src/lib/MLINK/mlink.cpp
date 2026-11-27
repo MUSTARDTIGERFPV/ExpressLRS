@@ -353,6 +353,43 @@ void MlinkRelRx::onSegment(uint8_t seq, bool bulk, const uint8_t *d, uint8_t len
     drain(st);
 }
 
+void MlinkRelTx::reset()
+{
+    memset(win, 0, sizeof(win));
+    nextSeq = 0;
+    inflightBytes = 0;
+    q.drop(q.size());
+    qLo.drop(qLo.size());
+}
+
+void MlinkRelRx::reset()
+{
+    memset(ro, 0, sizeof(ro));
+    next = 0;
+    out.drop(out.size());
+    outLo.drop(outLo.size());
+}
+
+void MlinkEndpoint::onPeerSession(uint8_t s, uint8_t echo)
+{
+    if (s != peerSess)
+    {
+        if (peerSess)
+        {
+            // the peer restarted: start both reliable lanes over and send full stream copies
+            relTx.reset();
+            relRx.reset();
+            streams.resetBases();
+            streamRx.reset();
+            sessResets++;
+        }
+        peerSess = s;
+    }
+    if (echo == mySess)
+        sessAcked = true;
+    sessReply = 3; // the peer still announces: echo its session in our next few packets
+}
+
 void MlinkRelRx::drain(MlinkStats &st)
 {
     while (ro[next % MLINK_WINDOW].have)
@@ -824,6 +861,14 @@ uint16_t MlinkEndpoint::buildPacket(uint8_t *pkt, uint16_t maxLen, uint32_t now,
         memcpy(b + w, ctrlOut, ctrlOutLen);
         w += ctrlOutLen;
     }
+    if (mySess && (!sessAcked || sessReply) && body >= w + 3u)
+    {
+        b[w++] = MLINK_CHUNK_SESS;
+        b[w++] = mySess;
+        b[w++] = peerSess;
+        if (sessReply)
+            sessReply--;
+    }
     // retransmissions first, with the whole body: a missing segment holds up the peer's whole window
     if (pol.retxFirst)
         w += relTx.fill(b + w, body - w, stamp, st, true);
@@ -944,6 +989,14 @@ void MlinkEndpoint::onPacket(const uint8_t *pkt, uint16_t len, uint32_t now, uin
             ctrlInLen = cl;
             ctrlInNew = true;
             i += 2 + cl;
+            continue;
+        }
+        if (c == MLINK_CHUNK_SESS)
+        {
+            if (i + 3 > end)
+                break;
+            onPeerSession(pkt[i + 1], pkt[i + 2]);
+            i += 3;
             continue;
         }
         if (kind == MLINK_CHUNK_SEG || kind == MLINK_CHUNK_SEG_LO)
