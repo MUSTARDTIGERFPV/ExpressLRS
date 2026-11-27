@@ -239,7 +239,14 @@ void MlinkInit(bool isGround)
     {
         void *mem = calloc(1, sizeof(MlinkEndpoint));
         if (mem) // out of heap: MLINK stays off (every entry point checks mlinkEp) instead of crashing at boot
+        {
             mlinkEp = new (mem) MlinkEndpoint(isGround);
+            uint8_t s;
+            do
+                s = (uint8_t)esp_random();
+            while (!s);
+            mlinkEp->setSession(s);
+        }
     }
     epIsGround = isGround;
 }

@@ -50,6 +50,7 @@
 #define MLINK_CHUNK_STREAM 0x80 // then one record
 #define MLINK_CHUNK_SEG_LO 0xC0 // | seq(6): segment carrying bulk-lane bytes
 #define MLINK_CHUNK_CTRL 0x01   // then len(1), payload: link control for the glue (e.g. rate switch), first in a packet
+#define MLINK_CHUNK_SESS 0x02   // then mySession(1), echo of the peer's session(1): see MlinkEndpoint::setSession
 
 struct MlinkStats
 {
@@ -219,6 +220,7 @@ public:
     uint8_t nextSeqNo() const { return nextSeq; }
     // ack from peer, covering our packets with stamp <= coveredStamp
     void onAck(uint8_t cum, uint16_t bitmap, uint32_t coveredStamp);
+    void reset(); // drop everything (queued, in flight), restart at seq 0
     uint16_t maxSeg = MLINK_SEG_MAX;
 
 private:
@@ -237,6 +239,7 @@ public:
     // returns false if the segment could not be accepted (no space)
     void onSegment(uint8_t seq, bool bulk, const uint8_t *d, uint8_t len, MlinkStats &st);
     void ack(uint8_t &cum, uint16_t &bitmap) const;
+    void reset();
     // move held in-order segments into the output rings (call after the consumer frees space)
     void drain(MlinkStats &st);
     uint8_t nextExpected() const { return next; }
@@ -325,6 +328,11 @@ private:
     uint8_t nSlots = 0;
 
 public:
+    void reset()
+    {
+        if (r)
+            memset(r, 0, nSlots * sizeof(Ring));
+    }
     bool init(uint8_t n)
     {
         r = (Ring *)calloc(n, sizeof(Ring));
@@ -420,6 +428,15 @@ public:
     volatile int8_t localBurstPct = -1;
     uint8_t ctrlIn[6], ctrlInLen = 0;
     volatile bool ctrlInNew = false;
+    // Session: a random nonzero byte per boot. Each end announces it (with an echo of the peer's) until the peer
+    // echoes it back. A peer whose session changes has restarted: its reliable lane starts again at seq 0 and it
+    // holds no stream bases, so ours are reset to match (without this, a TX reboot with the RX still up left the
+    // reliable lane dead: every new segment looked like an old duplicate). 0 = never set (host tools): no announcing.
+    void setSession(uint8_t s) { mySess = s; sessAcked = (s == 0); }
+    uint32_t sessResets = 0;
+    uint8_t sessMine() const { return mySess; }
+    uint8_t sessPeer() const { return peerSess; }
+    bool sessIsAcked() const { return sessAcked; }
     uint8_t lastTxbuf = 100;
 
 private:
@@ -433,6 +450,9 @@ private:
     MlinkStreams streams;
     MlinkStreamRx streamRx;
     bool rxSinceTx = false;
+    uint8_t mySess = 0, peerSess = 0, sessReply = 0;
+    bool sessAcked = true;
+    void onPeerSession(uint8_t s, uint8_t echo);
     uint32_t lastMissSeen = 0;
     bool deltaResetReq = false; // we missed a delta: ask the peer to resend full copies (bit 6 of the ack byte)
     bool flowClosed = false;

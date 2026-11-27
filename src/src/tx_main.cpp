@@ -2006,7 +2006,7 @@ void loop()
 #if defined(MLINK)
       if (mlinkEp)
         TxUSB->printf("#TXM fIn=%u fOut=%u fBad=%u strIn=%u strSent=%u sup=%u relIn=%u relOut=%u seg=%u retx=%u pTx=%u pRx=%u dMiss=%u relDropFull=%u txCum=%u rxCum=%u rxBm=%04x nextSeq=%u dup=%u\n", mlinkEp->st.framesIn, mlinkEp->st.framesOut, mlinkEp->st.framesBad, mlinkEp->st.strIn, mlinkEp->st.strSent, mlinkEp->st.strSuperseded, mlinkEp->st.relBytesIn, mlinkEp->st.relBytesOut, mlinkEp->st.segSent, mlinkEp->st.segRetx, mlinkEp->st.pktTx, mlinkEp->st.pktRx, mlinkEp->st.deltaMiss, mlinkEp->st.relDropFull, mlinkEp->st.dbgTxCum, mlinkEp->st.dbgRxCum, mlinkEp->st.dbgRxBm, mlinkEp->st.dbgNextSeq, mlinkEp->st.segDupRx);
-            if (mlinkEp) TxUSB->printf("#TXZ fullRx=%u deltaRx=%u miss=%u lastMiss=%08x ackBitsRx=%u resets=%u\n", (unsigned)mlinkEp->st.dbgFullRx, (unsigned)mlinkEp->st.dbgDeltaRx, (unsigned)mlinkEp->st.deltaMiss, (unsigned)mlinkEp->st.dbgMissInfo, (unsigned)mlinkEp->st.dbgAckBits, (unsigned)mlinkEp->st.deltaResets);
+            if (mlinkEp) TxUSB->printf("#TXZ fullRx=%u deltaRx=%u miss=%u lastMiss=%08x ackBitsRx=%u resets=%u sess=%02x peer=%02x acked=%u sres=%u\n", (unsigned)mlinkEp->st.dbgFullRx, (unsigned)mlinkEp->st.dbgDeltaRx, (unsigned)mlinkEp->st.deltaMiss, (unsigned)mlinkEp->st.dbgMissInfo, (unsigned)mlinkEp->st.dbgAckBits, (unsigned)mlinkEp->st.deltaResets, (unsigned)mlinkEp->sessMine(), (unsigned)mlinkEp->sessPeer(), (unsigned)mlinkEp->sessIsAcked(), (unsigned)mlinkEp->sessResets);
             { const MlinkSwStats w = MlinkSwitchStats(); TxUSB->printf("#TXW sched=%u ign=%u appl=%u pend=%d pn=%u nonce=%u\n", (unsigned)w.sched, (unsigned)w.ignored, (unsigned)w.applied, (int)w.pendRate, (unsigned)w.pendNonce, (unsigned)(OtaNonce & 0xFF)); }
             { TxUSB->printf("#TXT dl-after-ok n=%u avg=%u min=%u max=%u | dl-after-miss n=%u avg=%u min=%u max=%u\n", (unsigned)benchDlN[0], (unsigned)(benchDlN[0] ? benchDlSum[0] / benchDlN[0] : 0), (unsigned)benchDlMin[0], (unsigned)benchDlMax[0], (unsigned)benchDlN[1], (unsigned)(benchDlN[1] ? benchDlSum[1] / benchDlN[1] : 0), (unsigned)benchDlMin[1], (unsigned)benchDlMax[1]); }
             { const MlinkMrStats m = MlinkMrStatsGet(); TxUSB->printf("#MR mode=%u req=%u txB=%u rxB=%u gem=%u\n", (unsigned)m.mode, (unsigned)m.requested, (unsigned)m.txB, (unsigned)m.rxB, (unsigned)(inGeminiMode())); }
@@ -2037,6 +2037,19 @@ void loop()
   {
     UpdateConnectDisconnectStatus();
 #if defined(MLINK) && !defined(MLINK_SWITCH_TEST)
+    {
+      // a seamless rate switch (ISR) changes the frame interval without ChangeRadioParams: tell the handset, or it
+      // keeps syncing its RC frames to the old rate (7 Hz RC on M20 after starting on M150)
+      static uint32_t handsetIntervalUs = 0;
+      const uint32_t iv = ExpressLRS_currAirRate_Modparams->interval * ExpressLRS_currAirRate_Modparams->numOfSends;
+      if (OtaIsMlink && iv != handsetIntervalUs)
+      {
+        handsetIntervalUs = iv;
+        handset->setPacketInterval(iv);
+      }
+      else if (!OtaIsMlink)
+        handsetIntervalUs = 0;
+    }
     mlinkAutoRate(millis());
     {
       // rendezvous: until MLINK_GRACE_MS after the last downlink the TX stays on its rung (the RX keeps hopping there
