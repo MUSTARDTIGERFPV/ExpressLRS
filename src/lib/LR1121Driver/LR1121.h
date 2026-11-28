@@ -39,11 +39,16 @@ public:
                 uint8_t PreambleLength, bool InvertIQ, uint8_t PayloadLength, RadioBandMod::Combined modulation,
                 uint8_t fskSyncWord1, uint8_t fskSyncWord2, SX12XX_Radio_Number_t radioNumber = SX12XX_Radio_All);
     void SetFrequencyReg(uint32_t freq, SX12XX_Radio_Number_t radioNumber, bool doRx = false, uint32_t rxTime = 0);
+    // MLINK seamless rate switch: LoRa -> LoRa (explicit header) modulation change in place, keeps the frequency.
+    // ISR-safe; leaves the radios in standby (follow with RXnb/TXnb).
+    void ReconfigLoRaMlink(uint8_t bw, uint8_t sf, uint8_t cr, uint8_t preamble, uint8_t payloadLen);
     void SetOutputPower(int8_t power, bool isSubGHz = true);
     void startCWTest(uint32_t freq, SX12XX_Radio_Number_t radioNumber);
 
 
     bool GetFrequencyErrorbool(SX12XX_Radio_Number_t radioNumber);
+    // No LoRa frequency error estimate is exposed (SWDR001 has none), so ELRS's (and MLINK's shared) frequency
+    // correction never runs on this chip; LoRa's own offset tolerance (+-25% BW) carries the link.
     // bool FrequencyErrorAvailable() const { return modeSupportsFei && (LastPacketSNRRaw > 0); }
     bool FrequencyErrorAvailable() const { return false; }
 
@@ -82,8 +87,17 @@ private:
     lr11xx_RadioOperatingModes_t fallBackMode;
     BufferCodec *codec;
 
-    WORD_ALIGNED_ATTR uint8_t rx_buf[32] = {};
-    WORD_ALIGNED_ATTR uint8_t rx2_buf[32] = {};
+    // 6 status bytes (the GET_PACKET layout: [3] RssiPkt, [4] SnrPkt, [5] SignalRssiPkt) + payload. MLINK: 128 B
+    // payloads, so 136 B each (+208 B RAM over the stock 32)
+    #define LR1121_RX_BUF_SIZE (RXBuffSize + 8 > 32 ? RXBuffSize + 8 : 32)
+    WORD_ALIGNED_ATTR uint8_t rx_buf[LR1121_RX_BUF_SIZE] = {};
+    WORD_ALIGNED_ATTR uint8_t rx2_buf[LR1121_RX_BUF_SIZE] = {};
+
+    // explicit-header LoRa (MLINK): what TXnb needs to swap the CR / length for one packet and restore it
+    uint8_t lastPreamble = 12;
+    uint8_t loraIq = 0;
+    uint8_t modSf = 0, modBw = 0, modCr = 0;
+    bool txCrSwapped = false;
 
     bool CheckVersion(SX12XX_Radio_Number_t radioNumber);
 
@@ -91,6 +105,8 @@ private:
 
     // LoRa functions
     void ConfigModParamsLoRa(uint8_t bw, uint8_t sf, uint8_t cr, SX12XX_Radio_Number_t radioNumber);
+    void WriteModParamsLoRa(uint8_t bw, uint8_t sf, uint8_t cr, SX12XX_Radio_Number_t radioNumber);
+    uint8_t ReadPacketExplicit(SX12XX_Radio_Number_t radioNumber, uint8_t *statusBuf, uint8_t *out);
     void SetPacketParamsLoRa(uint8_t PreambleLength, lr11xx_RadioLoRaPacketLengthsModes_t HeaderType,
                              uint8_t PayloadLength, uint8_t InvertIQ, SX12XX_Radio_Number_t radioNumber);
     // FSK functions
