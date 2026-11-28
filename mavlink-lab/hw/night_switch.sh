@@ -13,8 +13,7 @@ cd mavlink-lab
 python hw/bridge.py --air $RX --sitl 127.0.0.1:5802 --ground $TX --listen 5820 --log hw/bridge.log > /dev/null 2>&1 &
 BR=$!
 trap "kill $BR 2>/dev/null" EXIT
-T0=$(date +%s)
-for i in $(seq 300); do grep -aq 'air #RX .*cs=0 ' hw/bridge.log && break; sleep 1; done
-echo "{\"label\":\"$TAG\",\"cold_acq_s\":$(( $(date +%s) - T0 ))}"
+sleep 3
+echo "{\"label\":\"$TAG\",\"cold_acq_s\":$(python hw/wait_link.py 300)}"
 python hw/switch_stress.py $TAG $N 40
 cp -f hw/bridge.log hw/bridge_$TAG.log

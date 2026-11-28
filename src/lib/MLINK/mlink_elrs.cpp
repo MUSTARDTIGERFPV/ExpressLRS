@@ -373,7 +373,26 @@ void MlinkSetAirParams(uint8_t rateIdx, uint8_t sf, uint8_t crLi, uint8_t preamb
     MlinkPrepareRate(rateIdx, sf, crLi, preamble, len, frame, bwHz);
     MlinkSelectRate(rateIdx);
     applySegMax();
+    // a rate set from outside a switch (rendezvous, reconnect) cancels any pending one
+#if defined(MLINK_BENCH_NO_CANCEL)
+    swRate = -1; // bench A/B: the old behavior, the announcement keeps riding the uplinks
+#else
+    MlinkCancelSwitch();
+#endif
+}
+
+void MlinkCancelSwitch()
+{
+#if defined(MLINK_BENCH_NO_CANCEL)
+    return;
+#endif
+    // drop the pending switch and its announcement with it: a stale 'R' still riding the uplinks would make the RX
+    // switch alone after the next connect
+    MLINK_LOCK();
     swRate = -1;
+    if (mlinkEp && mlinkEp->ctrlOutLen && mlinkEp->ctrlOut[0] == 'R')
+        mlinkEp->ctrlOutLen = 0;
+    MLINK_UNLOCK();
 }
 
 uint8_t MlinkSyncPadLen()
