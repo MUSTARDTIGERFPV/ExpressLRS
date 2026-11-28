@@ -298,14 +298,22 @@ extern SX127xDriver Radio;
 extern SX1280Driver Radio;
 
 #elif defined(RADIO_LR1121)
+#if defined(MLINK)
+#define RATE_MAX 24     // + 4xMLINK (2.4 GHz LoRa, rows 20-23)
+#else
 #define RATE_MAX 20
+#endif
 #define RATE_BINDING RATE_LORA_900_50HZ
 #define RATE_DUALBAND_BINDING RATE_LORA_2G4_50HZ
 
 extern LR1121Driver Radio;
 
 #elif defined(RADIO_LR2021)
+#if defined(MLINK)
+#define RATE_MAX 28     // + 4xMLINK (2.4 GHz LoRa, rows 24-27)
+#else
 #define RATE_MAX 24
+#endif
 #define RATE_BINDING RATE_LORA_900_50HZ
 #define RATE_DUALBAND_BINDING RATE_LORA_2G4_50HZ
 
@@ -356,6 +364,16 @@ inline bool isSupportedRFRate(uint8_t index) { return true; }
 bool isMlinkRate(uint8_t index);
 // the most robust MLINK rung: where TX and RX start and meet after a loss; 0xFF if there is none
 uint8_t mlinkRendezvousRate();
+// MLINK's view of a LoRa rate row, free of the radio's register encodings (defined next to each chip's table).
+// cr is the ELRS LoRa CR code, which SX1280, LR11xx and LR2021 share: 1..4 = 4/5..4/8, 5/6/7 = LI 4/5, 4/6, 4/8.
+// The drivers take that code for Radio.TxCr too.
+struct MlinkLoraParams
+{
+    uint8_t sf;     // 5..12
+    uint8_t cr;
+    uint32_t bwHz;
+};
+MlinkLoraParams mlinkLoraParams(const expresslrs_mod_settings_s *m);
 #else
 inline bool isMlinkRate(uint8_t index) { return false; }
 #endif

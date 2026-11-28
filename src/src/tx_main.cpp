@@ -602,23 +602,19 @@ uint8_t adjustSwitchModeForAirRate(OtaSwitchMode_e eSwitchMode, uint8_t packetSi
 }
 
 #if defined(MLINK)
-static uint32_t mlinkBwHz(uint8_t bw)
-{
-    // SX1280 LoRa bandwidth codes
-    return bw == 0x0A ? 1625000 : bw == 0x18 ? 812500 : bw == 0x26 ? 406250 : 203125;
-}
-
-// tables for every MLINK rate (task context), then select this one
+// tables for every MLINK rate (task context), then select this one. mlinkLoraParams() decodes the chip's rate row.
 static void mlinkPrepareAll(const expresslrs_mod_settings_s *ModParams)
 {
     for (uint8_t i = 0; i < RATE_MAX; i++)
         if (isMlinkRate(i))
         {
             const expresslrs_mod_settings_s *m = get_elrs_airRateConfig(i);
-            MlinkPrepareRate(i, m->sf >> 4, m->cr, m->PreambleLen, m->PayloadLength, m->interval, mlinkBwHz(m->bw));
+            const MlinkLoraParams p = mlinkLoraParams(m);
+            MlinkPrepareRate(i, p.sf, p.cr, m->PreambleLen, m->PayloadLength, m->interval, p.bwHz);
         }
-    MlinkSetAirParams(ModParams->index, ModParams->sf >> 4, ModParams->cr, ModParams->PreambleLen, ModParams->PayloadLength,
-                      ModParams->interval, mlinkBwHz(ModParams->bw));
+    const MlinkLoraParams p = mlinkLoraParams(ModParams);
+    MlinkSetAirParams(ModParams->index, p.sf, p.cr, ModParams->PreambleLen, ModParams->PayloadLength,
+                      ModParams->interval, p.bwHz);
 }
 
 // seamless switch: radio modulation + rate pointers, nothing else (FHSS, nonce, PFD, connection state survive)

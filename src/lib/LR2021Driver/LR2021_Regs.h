@@ -149,6 +149,7 @@ typedef enum
 {
     LR2021_RADIO_LORA_BW_62 = 0x03,  //!< Bandwidth 62.50 kHz
     LR2021_RADIO_LORA_BW_500 = 0x06, //!< Bandwidth 500.00 kHz
+    LR2021_RADIO_LORA_BW_400 = 0x0E, //!< Bandwidth 406.00 kHz, 2G4 (code per Semtech's lr20xx driver; MLINK M60..M150)
     LR2021_RADIO_LORA_BW_800 = 0x0F, //!< Bandwidth 812.00 kHz, 2G4 and compatible with LR112x chips only
 } lr20xx_radio_lora_bw_t;
 
