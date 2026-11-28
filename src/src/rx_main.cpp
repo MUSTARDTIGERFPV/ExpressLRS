@@ -319,6 +319,14 @@ void ICACHE_RAM_ATTR getRFlinkInfo()
 }
 
 #if defined(BENCH_STATS)
+// the radio's own TX counters (txCalls, txTo, fromRx, fromFs, fromStby): only the SX1280 driver keeps them
+#if defined(RADIO_SX128X)
+#define BENCH_RADIO_TX_COUNTERS (unsigned)Radio.benchTxCalls, (unsigned)Radio.benchTxTimeout, \
+    (unsigned)Radio.benchTxFromMode[SX1280_MODE_RX_CONT], (unsigned)Radio.benchTxFromMode[SX1280_MODE_FS], \
+    (unsigned)Radio.benchTxFromMode[SX1280_MODE_STDBY_RC]
+#else
+#define BENCH_RADIO_TX_COUNTERS 0u, 0u, 0u, 0u, 0u
+#endif
 volatile uint32_t benchLost[10], benchLostLast;
 #define BENCH_LOST(n) do { benchLost[n]++; benchLostLast = n; } while (0)
 #else
@@ -2600,7 +2608,7 @@ void loop()
             { SERIAL_PROTOCOL_TX.printf("#RXT ok n=%u avg=%u min=%u max=%u r2=%u | miss n=%u avg=%u min=%u max=%u r2=%u | done ok n=%u max=%u late=%u miss n=%u max=%u late=%u\n", (unsigned)benchTkN[0], (unsigned)(benchTkN[0] ? benchTkSum[0] / benchTkN[0] : 0), (unsigned)benchTkMin[0], (unsigned)benchTkMax[0], (unsigned)benchTkR2[0], (unsigned)benchTkN[1], (unsigned)(benchTkN[1] ? benchTkSum[1] / benchTkN[1] : 0), (unsigned)benchTkMin[1], (unsigned)benchTkMax[1], (unsigned)benchTkR2[1], (unsigned)benchDoneN[0], (unsigned)benchDoneMax[0], (unsigned)benchDoneLate[0], (unsigned)benchDoneN[1], (unsigned)benchDoneMax[1], (unsigned)benchDoneLate[1]); }
             { SERIAL_PROTOCOL_TX.printf("#RXS nonce=%u (rx %u tx %u) fhss=%u (rx %u tx %u) mm=%u in=%u uid=%u rate=%u tent=%u lastRate=%u lastCs=%u lost=%u,%u,%u,%u,%u,%u,%u last=%u\n", (unsigned)benchSyncNonce, (unsigned)benchSyncNonceRx, (unsigned)benchSyncNonceTx, (unsigned)benchSyncFhss, (unsigned)benchSyncFhssRx, (unsigned)benchSyncFhssTx, (unsigned)benchSyncMm, (unsigned)benchSyncIn, (unsigned)benchSyncUid, (unsigned)benchSyncRate, (unsigned)benchSyncTent, (unsigned)benchSyncLastRate, (unsigned)benchSyncLastState, (unsigned)benchLost[1], (unsigned)benchLost[2], (unsigned)benchLost[3], (unsigned)benchLost[4], (unsigned)benchLost[5], (unsigned)benchLost[6], (unsigned)benchLost[7], (unsigned)benchLostLast); }
             { const MlinkMrStats m = MlinkMrStatsGet(); SERIAL_PROTOCOL_TX.printf("#MR mode=%u req=%u txB=%u rxB=%u gem=%u\n", (unsigned)m.mode, (unsigned)m.requested, (unsigned)m.txB, (unsigned)m.rxB, (unsigned)(geminiMode)); }
-            { const MlinkPcrStats p = MlinkPcrStatsGet(); SERIAL_PROTOCOL_TX.printf("#RXP txPlain=%u txLi=%u rxPlain=%u rxLi=%u toLi=%u lp=%u ll=%u li=%d probe=%u rxB=%u fbL=%u sM=%u slotA=%u slotD=%u rcvA=%u rcvD=%u cls=%u,%u,%u,%u,%u,%u,%u,%u txDone=%u txCalls=%u txTo=%u fromRx=%u fromFs=%u fromStby=%u\n", (unsigned)p.txPlain, (unsigned)p.txLi, (unsigned)p.rxPlain, (unsigned)p.rxLi, (unsigned)p.toLi, (unsigned)p.lossPlainPm, (unsigned)p.lossLiPm, (int)p.li, (unsigned)p.probeMs, (unsigned)p.rxBytes, (unsigned)p.fbLost, (unsigned)p.sentMiss, (unsigned)benchDlSlot[0], (unsigned)benchDlSlot[1], (unsigned)benchDlSlot[2], (unsigned)benchDlSlot[3], (unsigned)benchDlCls[0], (unsigned)benchDlCls[1], (unsigned)benchDlCls[2], (unsigned)benchDlCls[3], (unsigned)benchDlCls[4], (unsigned)benchDlCls[5], (unsigned)benchDlCls[6], (unsigned)benchDlCls[7], (unsigned)benchRxTxDone, (unsigned)Radio.benchTxCalls, (unsigned)Radio.benchTxTimeout, (unsigned)Radio.benchTxFromMode[SX1280_MODE_RX_CONT], (unsigned)Radio.benchTxFromMode[SX1280_MODE_FS], (unsigned)Radio.benchTxFromMode[SX1280_MODE_STDBY_RC]); }
+            { const MlinkPcrStats p = MlinkPcrStatsGet(); SERIAL_PROTOCOL_TX.printf("#RXP txPlain=%u txLi=%u rxPlain=%u rxLi=%u toLi=%u lp=%u ll=%u li=%d probe=%u rxB=%u fbL=%u sM=%u slotA=%u slotD=%u rcvA=%u rcvD=%u cls=%u,%u,%u,%u,%u,%u,%u,%u txDone=%u txCalls=%u txTo=%u fromRx=%u fromFs=%u fromStby=%u\n", (unsigned)p.txPlain, (unsigned)p.txLi, (unsigned)p.rxPlain, (unsigned)p.rxLi, (unsigned)p.toLi, (unsigned)p.lossPlainPm, (unsigned)p.lossLiPm, (int)p.li, (unsigned)p.probeMs, (unsigned)p.rxBytes, (unsigned)p.fbLost, (unsigned)p.sentMiss, (unsigned)benchDlSlot[0], (unsigned)benchDlSlot[1], (unsigned)benchDlSlot[2], (unsigned)benchDlSlot[3], (unsigned)benchDlCls[0], (unsigned)benchDlCls[1], (unsigned)benchDlCls[2], (unsigned)benchDlCls[3], (unsigned)benchDlCls[4], (unsigned)benchDlCls[5], (unsigned)benchDlCls[6], (unsigned)benchDlCls[7], (unsigned)benchRxTxDone, BENCH_RADIO_TX_COUNTERS); }
 #endif
             SERIAL_PROTOCOL_TX.printf("#RXH irq=%u early=%u len/8: %u %u %u %u %u %u %u %u %u nonce=%u fhss=%u\n", (unsigned)benchRxIrq, (unsigned)benchRxEarly,
                 (unsigned)benchRxLenHist[0], (unsigned)benchRxLenHist[1], (unsigned)benchRxLenHist[2], (unsigned)benchRxLenHist[3],
