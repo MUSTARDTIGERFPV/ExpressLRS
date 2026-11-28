@@ -775,12 +775,22 @@ void MlinkEndpoint::ingress(const uint8_t *d, uint32_t n, uint32_t now)
         if (f[0] == 0xFD && f[7] == 76 && f[8] == 0 && f[9] == 0 && f[1] >= 32 && f[10 + 31] == 68)
         {
             const uint16_t cmd = f[10 + 28] | (f[10 + 29] << 8);
-            if (cmd == 31010 || cmd == 31011 || cmd == 31012 || cmd == 31013)
+            if (cmd == 31010 || cmd == 31011 || cmd == 31012 || cmd == 31013 || cmd == 31014)
             {
-                float p1, p2;
+                float p1, p2, p3;
                 memcpy(&p1, f + 10, 4);
                 memcpy(&p2, f + 14, 4);
-                if (cmd == 31010)
+                memcpy(&p3, f + 18, 4);
+                if (cmd == 31014)
+                {
+                    localDynCmd = (int8_t)(p2 < 0 ? -1 : p2 > 0 ? 1 : 0);
+                    localPwrCmd = (int8_t)(p3 < 0 ? -1 : p3 > 7 ? 7 : p3);
+                    float p4;
+                    memcpy(&p4, f + 22, 4);
+                    localDnOffCmd = (int8_t)(p4 < -60 ? -60 : p4 > 60 ? 60 : p4);
+                    localPathCmd = (int16_t)(p1 < 0 ? 0 : p1 > 160 ? 160 : p1);
+                }
+                else if (cmd == 31010)
                     localRateCmd = (int16_t)p1;
                 else if (cmd == 31011)
                     localLossCmd = (int8_t)(p1 < 0 ? 0 : p1 > 100 ? 100 : p1);

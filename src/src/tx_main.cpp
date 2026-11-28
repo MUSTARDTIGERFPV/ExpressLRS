@@ -172,6 +172,54 @@ void switchDiversityAntennas()
   }
 }
 
+#if defined(MLINK) && defined(BENCH_STATS)
+// bench: a virtual path loss (COMMAND_LONG 31014) for the TX's auto-rate and dynamic power. The real link stays
+// strong; the control loops see a modeled one instead:
+//   uplink   = BENCH_UP_REF - path + (TX dBm - 10)     (the RX hears our power: 10 dB more TX power, 10 dB more RSSI)
+//   downlink = BENCH_DN_REF - path + offset            (the RX's own power: ours doesn't move it)
+// each with +-2 dB of jitter. The real RSSI can't be used: boards inches apart saturate the RX front end near -10 dBm,
+// so 10 mW -> 100 mW barely moved it and a raise for a climb never showed up. SNR is what the modeled uplink gives
+// over a ~-112 dBm noise floor (BW406, NF 6 dB), capped at the real SNR.
+#define BENCH_UP_REF -11 // measured uplink RSSI at 10 mW on this bench
+#define BENCH_DN_REF -17 // measured downlink RSSI (RX at its own power)
+static volatile int16_t benchPathDb = 0;
+static volatile int8_t benchDnOffDb = 0; // the downlink loses this much less (an RX running more power than the TX)
+static volatile int8_t benchTxDbm = 10;  // current TX power, set from loop context (no flash tables in the ISR)
+static uint32_t benchJitterRng = 0x9E3779B9;
+// runs in the radio ISR: everything here must be in IRAM (an ISR that calls flash code crashes the moment it lands
+// while the flash cache is off, e.g. during a config commit; the first version did, every ~25 s on the bench)
+static inline int ICACHE_RAM_ATTR mlinkBenchClamp(int v, int lo, int hi)
+{
+  return v < lo ? lo : v > hi ? hi : v;
+}
+static int ICACHE_RAM_ATTR mlinkBenchJitter()
+{
+  benchJitterRng ^= benchJitterRng << 13; benchJitterRng ^= benchJitterRng >> 17; benchJitterRng ^= benchJitterRng << 5;
+  return (int)(benchJitterRng % 5) - 2; // -2..+2 dB
+}
+static int8_t ICACHE_RAM_ATTR mlinkBenchModel(int8_t real, int level)
+{
+  return real == 0 ? 0 : (int8_t)mlinkBenchClamp(level + mlinkBenchJitter(), -127, -1); // 0 = no reading stays 0
+}
+static void ICACHE_RAM_ATTR mlinkBenchApplyPath(int8_t snrScaledReal)
+{
+  const int path = benchPathDb, dnOff = benchDnOffDb;
+  if (!path)
+    return;
+  const int upLevel = BENCH_UP_REF - path + (benchTxDbm - 10);
+  const int dnLevel = BENCH_DN_REF - path + dnOff;
+  linkStats.uplink_RSSI_1 = mlinkBenchModel(linkStats.uplink_RSSI_1, upLevel);
+  linkStats.uplink_RSSI_2 = mlinkBenchModel(linkStats.uplink_RSSI_2, upLevel);
+  linkStats.downlink_RSSI_1 = mlinkBenchModel(linkStats.downlink_RSSI_1, dnLevel);
+  linkStats.downlink_RSSI_2 = mlinkBenchModel(linkStats.downlink_RSSI_2, dnLevel);
+  const int up = (int8_t)linkStats.uplink_RSSI_1;
+  const int snrCap = mlinkBenchClamp(up + 112, -30, 30) * RADIO_SNR_SCALE; // integer: no float in an ISR
+  const int snr = snrScaledReal < snrCap ? snrScaledReal : snrCap;
+  linkStats.uplink_SNR = snr / RADIO_SNR_SCALE;
+  DynamicPower_TelemetryUpdate((int8_t)snr);
+}
+#endif
+
 void ICACHE_RAM_ATTR LinkStatsFromOta(OTA_LinkStats_s * const ls)
 {
   int8_t snrScaled = ls->SNR;
@@ -306,6 +354,9 @@ static bool ICACHE_RAM_ATTR ProcessDownlinkPacket(SX12xxDriverCommon::rx_status 
     linkStats.downlink_RSSI_1 = Radio.LastPacketRSSI;
     linkStats.downlink_RSSI_2 = Radio.LastPacketRSSI2;
     LinkStatsFromOta((OTA_LinkStats_s *)(pkt + 1));
+#if defined(BENCH_STATS)
+    mlinkBenchApplyPath(((OTA_LinkStats_s *)(pkt + 1))->SNR);
+#endif
     mlinkSlotsGot |= (pkt[0] & 0x10) ? 2 : 1;
     MlinkOnPacket(pkt, len);
     if (!(pkt[0] & 0x10))
@@ -646,11 +697,94 @@ static uint8_t mlinkAnnounceFrames(uint8_t lq)
 static volatile int16_t benchArRssi, benchArMargin, benchArUpMargin;
 static volatile uint8_t benchArGood, benchArBad, benchArLq, benchArAnn;
 #endif
+// Dynamic power and auto-rate both run on the TX and must not fight. The order is:
+//  - weakening: power goes up to the configured limit before the rate steps down,
+//  - strengthening: the rate steps up before power comes down.
+// Auto-rate judges faster rungs at full power too, raises power when that is what a climb needs, and holds dynamic
+// power's decreases while a faster rung is reachable (or a switch is pending, or a power raise is being judged).
+#ifndef MLINK_AR_PWR_SETTLE_MS
+#define MLINK_AR_PWR_SETTLE_MS 400 // after raising power, wait this long (and >= 3 frames) before judging the margin
+#endif
+#ifndef MLINK_AR_PWR_UP_EXTRA_DB
+#define MLINK_AR_PWR_UP_EXTRA_DB 2 // raising power for a climb needs this much more margin than the climb itself
+#endif
+#ifndef MLINK_AR_PWR_TRY_MS
+#define MLINK_AR_PWR_TRY_MS 5000   // a raise for a faster rung that hasn't produced the climb by now failed...
+#endif
+#ifndef MLINK_AR_PWR_BACKOFF_MS
+#define MLINK_AR_PWR_BACKOFF_MS 10000 // ...and blocks the next such raise this long, doubling up to 8x
+#endif
+static bool mlinkPwrWantUp = false;      // a faster rung is reachable at full power
+static uint32_t mlinkPwrRaisedMs = 0;    // when auto-rate last raised power (0 = not judging a raise)
+static uint32_t mlinkPwrTryMs = 0;       // a raise for a faster rung is under way since (0 = none)
+static uint8_t mlinkPwrTryPos = 0;       // ...for this position in the fast -> robust order
+static uint32_t mlinkPwrBackoffUntil = 0, mlinkPwrBackoffMs = MLINK_AR_PWR_BACKOFF_MS;
+#ifndef MLINK_AR_PWR_FLOOR_DB
+#define MLINK_AR_PWR_FLOOR_DB 3 // dynamic power may not take a step that leaves the uplink margin under DOWN_DB + this
+#endif
+static int16_t mlinkUpMargin = 127; // uplink RSSI over the current rung's sensitivity (TX power only moves the uplink)
+#if defined(BENCH_STATS)
+static volatile int16_t benchArFull;
+#endif
+static uint8_t mlinkPwrDbm(uint8_t level)
+{
+  static const uint8_t dbm[PWR_COUNT] = {10, 14, 17, 20, 24, 27, 30, 33};
+  return dbm[level < PWR_COUNT ? level : PWR_COUNT - 1];
+}
+// dB of TX power dynamic power may still add (0 when dynamic power is off: the TX already runs the set power)
+static int mlinkPwrHeadroomDb()
+{
+#if defined(MLINK_BENCH_NO_PWR_ORDER)
+  return 0; // bench A/B: the two loops run independently, as before
+#endif
+  if (!config.GetDynamicPower())
+    return 0;
+  const uint8_t cfg = config.GetPower(), cur = POWERMGNT::currPower();
+  return cfg > cur ? mlinkPwrDbm(cfg) - mlinkPwrDbm(cur) : 0;
+}
+static uint32_t mlinkPwrSettleMs()
+{
+  return std::max<uint32_t>(MLINK_AR_PWR_SETTLE_MS, 3 * MlinkFrameUs() / 1000);
+}
+// dynamic power asks before each decrease (except the overload one)
+bool MlinkDynPowerHoldDown()
+{
+#if defined(MLINK_BENCH_NO_PWR_ORDER)
+  return false;
+#endif
+  if (!OtaIsMlink || connectionState != connected)
+    return false;
+  if (mlinkPwrWantUp || MlinkPendingSwitch() >= 0 || (mlinkPwrRaisedMs && millis() - mlinkPwrRaisedMs < 2 * mlinkPwrSettleMs()))
+    return true;
+  // the floor: trimming to the edge of the step-down line made a sawtooth on the fastest rung (trim, dip below 0,
+  // auto-rate back to full power, trim again, every 3-5 s on the bench)
+  const uint8_t cur = POWERMGNT::currPower();
+  const int stepDb = cur > 0 ? mlinkPwrDbm(cur) - mlinkPwrDbm(cur - 1) : 0;
+  return mlinkUpMargin - stepDb < MLINK_AR_DOWN_DB + MLINK_AR_PWR_FLOOR_DB;
+}
+
 static void mlinkAutoRate(uint32_t now)
 {
   static uint32_t lastEval = 0, holdUntil = 0;
   static uint8_t badCnt = 0, goodCnt = 0;
   static int16_t &pinned = mlinkPinnedRate; // a rate pinned from the GCS side (bench / user), -1 = automatic
+#if defined(BENCH_STATS)
+  benchTxDbm = (int8_t)mlinkPwrDbm(POWERMGNT::currPower()); // for the ISR's modeled uplink
+  if (mlinkEp && mlinkEp->localPathCmd >= 0)
+  {
+    benchPathDb = mlinkEp->localPathCmd;
+    benchDnOffDb = mlinkEp->localDnOffCmd;
+    mlinkEp->localPathCmd = -1;
+    if (mlinkEp->localDynCmd >= 0)
+      config.SetDynamicPower(mlinkEp->localDynCmd != 0);
+    if (mlinkEp->localPwrCmd >= 0)
+    {
+      config.SetPower((PowerLevels_e)mlinkEp->localPwrCmd);
+      POWERMGNT::setPower((PowerLevels_e)mlinkEp->localPwrCmd);
+    }
+    DBGLN("bench path loss %d dB, dynpower %d, power %u", benchPathDb, config.GetDynamicPower(), config.GetPower());
+  }
+#endif
   const int16_t cmd = MlinkTakeLocalRateCmd();
   if (cmd >= -1 && (cmd == -1 || isMlinkRate((uint8_t)cmd)))
     pinned = cmd;
@@ -711,6 +845,7 @@ static void mlinkAutoRate(uint32_t now)
   const int rssi = std::min<int>(dn ? dn : -127, up ? up : -127);
   uint8_t lq = std::min(linkStats.downlink_Link_quality, linkStats.uplink_Link_quality);
   const int margin = rssi - get_elrs_RFperfParams(order[pos])->RXsensitivity;
+  mlinkUpMargin = up ? up - get_elrs_RFperfParams(order[pos])->RXsensitivity : 127;
   // Early phase: both LQ windows (ours and the RX's) count up from 0 over 100 frames after a (re)connect, and they
   // span rate switches. Until 100 frames have passed since connecting, judge on what happened since the connect or
   // the last rate change instead: share of frames whose downlink arrived, times share of those whose RX got our
@@ -753,6 +888,53 @@ static void mlinkAutoRate(uint32_t now)
       fastest = k;
       break;
     }
+  // the same at full power: only the uplink gains (the downlink is the RX's power, which we don't set)
+  const int headDb = mlinkPwrHeadroomDb();
+  const int rssiFull = std::min<int>((up ? up : -127) + headDb, dn ? dn : -127);
+  // full power has to clear the climb margin by MLINK_AR_PWR_UP_EXTRA_DB: right at the edge, RSSI noise made it raise
+  // power, miss the climb, let power fall back and raise again every 1-3 s
+  int fastestFull = -1;
+  for (int k = 0; k < pos; k++)
+    if (rssiFull - get_elrs_RFperfParams(order[k])->RXsensitivity >= MLINK_AR_UP_DB + MLINK_AR_PWR_UP_EXTRA_DB)
+    {
+      fastestFull = k;
+      break;
+    }
+#if defined(BENCH_STATS)
+  benchArFull = rssiFull;
+#endif
+  // a raise for a faster rung either produces the climb within MLINK_AR_PWR_TRY_MS or backs off (doubling)
+  if (mlinkPwrTryMs)
+  {
+    if (pos <= mlinkPwrTryPos)
+    {
+      mlinkPwrTryMs = 0;
+      mlinkPwrBackoffMs = MLINK_AR_PWR_BACKOFF_MS;
+    }
+    else if (now - mlinkPwrTryMs > MLINK_AR_PWR_TRY_MS)
+    {
+      mlinkPwrTryMs = 0;
+      mlinkPwrBackoffUntil = now + mlinkPwrBackoffMs;
+      mlinkPwrBackoffMs = std::min<uint32_t>(2 * mlinkPwrBackoffMs, 8 * MLINK_AR_PWR_BACKOFF_MS);
+    }
+  }
+  const bool backoff = (int32_t)(mlinkPwrBackoffUntil - now) > 0;
+  mlinkPwrWantUp = fastestFull >= 0 && !backoff;
+  const bool judgingRaise = mlinkPwrRaisedMs && now - mlinkPwrRaisedMs < mlinkPwrSettleMs();
+  if (!judgingRaise)
+    mlinkPwrRaisedMs = 0;
+  // strengthening: a faster rung needs more power than we run now, so add it before anything else
+  if (headDb > 0 && mlinkPwrWantUp && (fastest < 0 || fastestFull < fastest) && !judgingRaise && !mlinkPwrTryMs)
+  {
+    POWERMGNT::setPower((PowerLevels_e)config.GetPower());
+    mlinkPwrRaisedMs = now ? now : 1;
+    mlinkPwrTryMs = now ? now : 1;
+    mlinkPwrTryPos = (uint8_t)fastestFull;
+    DBGLN("mlink power up for a faster rung (rssi %d, %d at full)", rssi, rssiFull);
+    return;
+  }
+  if (judgingRaise)
+    return; // the new power isn't in the link stats yet
   int target = -1;
 #if defined(BENCH_STATS)
   benchArRssi = rssi; benchArMargin = margin; benchArLq = lq;
@@ -761,7 +943,17 @@ static void mlinkAutoRate(uint32_t now)
   if ((lq < MLINK_AR_LQ_DOWN || margin < MLINK_AR_DOWN_DB) && pos + 1 < n)
   {
     goodCnt = 0;
-    if (++badCnt >= 3)
+    // weakening with power to spare: go to full power first, and only step down if that doesn't fix it. Only when
+    // power can help: the uplink is the short side (a downlink-limited margin doesn't move with our power), or LQ is
+    // what's failing (more power buys SNR against interference too).
+    if (headDb > 0 && (rssiFull > rssi || lq < MLINK_AR_LQ_DOWN))
+    {
+      POWERMGNT::setPower((PowerLevels_e)config.GetPower());
+      mlinkPwrRaisedMs = now ? now : 1;
+      badCnt = 0;
+      DBGLN("mlink power up before stepping down (rssi %d lq %u)", rssi, lq);
+    }
+    else if (++badCnt >= 3)
       target = order[pos + 1];
   }
   else
@@ -2054,10 +2246,12 @@ void loop()
         (unsigned)ExpressLRS_currAirRate_Modparams->index, linkStats.downlink_Link_quality, linkStats.downlink_RSSI_1,
         linkStats.downlink_SNR, (unsigned)config.GetLinkMode(), (unsigned)ExpressLRS_currTlmDenom, uartInputBuffer.size());
       TxUSB->printf("#TXA ant=%u rssi1=%d rssi2=%d\n", (unsigned)config.GetAntennaMode(), (int)linkStats.downlink_RSSI_1, (int)linkStats.downlink_RSSI_2);
-      TxUSB->printf("#TXL frames=%u miss=%u rxdSet=%u rxdBusy=%u lqraw=%u cnt=%u | ar pin=%d rssi=%d m=%d mUp=%d lq=%u good=%u bad=%u pend=%d ann=%u\n",
+      TxUSB->printf("#TXL frames=%u miss=%u rxdSet=%u rxdBusy=%u lqraw=%u cnt=%u | ar pin=%d rssi=%d m=%d mUp=%d lq=%u good=%u bad=%u pend=%d ann=%u pwr=%u/%u/%u dyn=%u hold=%u path=%d full=%d\n",
         (unsigned)benchFrames, (unsigned)benchFrameMiss, (unsigned)benchRxdSet, (unsigned)benchRxdBusy, (unsigned)LqTQly.getLQRaw(),
         (unsigned)LqTQly.getCount(), (int)mlinkPinnedRate, (int)benchArRssi, (int)benchArMargin, (int)benchArUpMargin, (unsigned)benchArLq,
-        (unsigned)benchArGood, (unsigned)benchArBad, (int)MlinkPendingSwitch(), (unsigned)benchArAnn);
+        (unsigned)benchArGood, (unsigned)benchArBad, (int)MlinkPendingSwitch(), (unsigned)benchArAnn,
+        (unsigned)POWERMGNT::currPower(), (unsigned)config.GetPower(), (unsigned)POWERMGNT::getMaxPower(),
+        (unsigned)config.GetDynamicPower(), (unsigned)MlinkDynPowerHoldDown(), (int)benchPathDb, (int)benchArFull);
 #if defined(MLINK)
       if (mlinkEp)
         TxUSB->printf("#TXM fIn=%u fOut=%u fBad=%u strIn=%u strSent=%u sup=%u relIn=%u relOut=%u seg=%u retx=%u pTx=%u pRx=%u dMiss=%u relDropFull=%u txCum=%u rxCum=%u rxBm=%04x nextSeq=%u dup=%u\n", mlinkEp->st.framesIn, mlinkEp->st.framesOut, mlinkEp->st.framesBad, mlinkEp->st.strIn, mlinkEp->st.strSent, mlinkEp->st.strSuperseded, mlinkEp->st.relBytesIn, mlinkEp->st.relBytesOut, mlinkEp->st.segSent, mlinkEp->st.segRetx, mlinkEp->st.pktTx, mlinkEp->st.pktRx, mlinkEp->st.deltaMiss, mlinkEp->st.relDropFull, mlinkEp->st.dbgTxCum, mlinkEp->st.dbgRxCum, mlinkEp->st.dbgRxBm, mlinkEp->st.dbgNextSeq, mlinkEp->st.segDupRx);
