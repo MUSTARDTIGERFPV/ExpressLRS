@@ -2124,8 +2124,12 @@ void loop()
         rdvArmMs = nowMs;
       }
       else if (OtaIsMlink && connectionState == disconnected && ExpressLRS_currAirRate_Modparams->index == meet &&
-               nowMs - rdvArmMs > MLINK_RDV_REARM_MS)
+               (lastDl == 0 || nowMs - lastDl > MLINK_GRACE_MS) && nowMs - rdvArmMs > MLINK_RDV_REARM_MS)
       {
+        // On the meeting rung itself the grace period applies too: a link lost on M150 must not re-arm (new nonce,
+        // jump to the sync channel) while the RX is still riding the fade out on the old hop schedule. Without the
+        // grace check a stale rdvArmMs re-armed the moment the TX disconnected, so a 2 s fade on M150 cost a full
+        // rendezvous, and a TX that came back mid-grace briefly linked to an RX on the wrong schedule.
         // still nobody: the first SYNC may have gone into the same fade. Visit the sync channel again (a SYNC at
         // least every MLINK_RDV_REARM_MS instead of once per FHSS cycle; 6 s keeps the sync channel's dwell near the
         // 0.4 s per 32 s hopping limit with ~50 ms SYNCs). Same start as a rate set: nonce 0, one hop before sync.
