@@ -4,6 +4,23 @@
 #include <soc/spi_struct.h>
 #endif
 
+#if defined(PLATFORM_ESP32)
+// The ESP32 SPI data buffer is 16 words (64 bytes). A longer transfer used to run off the end of data_buf into the
+// registers behind it (an MLINK 128 B packet broke the SX1280 that way). Longer transfers now go out in 64-byte
+// pieces with CS held low in between (cs_keep_active, as ESP-IDF's spi_ll_master_keep_cs), so the radio sees one
+// command and every driver gets it, including the LR1121/LR2021 single-shot commands (WriteBuffer8+SetTx etc.).
+#define SPIEX_FIFO_BYTES 64
+
+static inline void ICACHE_RAM_ATTR spiExKeepCs(spi_dev_t *spi, bool keep)
+{
+#if defined(PLATFORM_ESP32_S3) || defined(PLATFORM_ESP32_C3)
+    spi->misc.cs_keep_active = keep;
+#else
+    spi->pin.cs_keep_active = keep;
+#endif
+}
+#endif
+
 void ICACHE_RAM_ATTR SPIExClass::_transfer(uint8_t cs_mask, uint8_t *data, uint32_t size, bool reading)
 {
 #if defined(PLATFORM_ESP32)
@@ -14,6 +31,46 @@ void ICACHE_RAM_ATTR SPIExClass::_transfer(uint8_t cs_mask, uint8_t *data, uint3
     // Set the CS pins which we want controlled by the SPI module for this operation
     spiDisableSSPins(bus(), ~cs_mask);
     spiEnableSSPins(bus(), cs_mask);
+
+#if !defined(PLATFORM_ESP32_S3) && !defined(PLATFORM_ESP32_C3)
+    bool releaseCs = false;
+#endif
+    if (size > SPIEX_FIFO_BYTES)
+    {
+        // all but the last piece: CS stays low, wait for each piece (and copy it back when reading)
+        spiExKeepCs(spi, true);
+        while (size > SPIEX_FIFO_BYTES)
+        {
+#if defined(PLATFORM_ESP32_S3) || defined(PLATFORM_ESP32_C3)
+            spi->ms_dlen.ms_data_bitlen = (SPIEX_FIFO_BYTES * 8) - 1;
+#else
+            spi->mosi_dlen.usr_mosi_dbitlen = (SPIEX_FIFO_BYTES * 8) - 1;
+            spi->miso_dlen.usr_miso_dbitlen = (SPIEX_FIFO_BYTES * 8) - 1;
+#endif
+            auto * const w = reinterpret_cast<uint32_t *>(data);
+            for (int i = 0; i < SPIEX_FIFO_BYTES / 4; i++)
+                spi->data_buf[i] = w[i];
+#if defined(PLATFORM_ESP32_S3) || defined(PLATFORM_ESP32_C3)
+            spi->cmd.update = 1;
+            while (spi->cmd.update) {}
+#endif
+            spi->cmd.usr = 1;
+            while (spi->cmd.usr) {}
+            if (reading)
+                for (int i = 0; i < SPIEX_FIFO_BYTES / 4; i++)
+                    w[i] = spi->data_buf[i];
+            data += SPIEX_FIFO_BYTES;
+            size -= SPIEX_FIFO_BYTES;
+        }
+        // the last piece releases CS when it ends. S3/C3 latch misc at cmd.update (below), as ESP-IDF does it; the
+        // ESP32's pin register acts at once, so there it is cleared only after the last piece has started (no CS
+        // glitch in the gap)
+#if defined(PLATFORM_ESP32_S3) || defined(PLATFORM_ESP32_C3)
+        spiExKeepCs(spi, false);
+#else
+        releaseCs = true;
+#endif
+    }
 
 #if defined(PLATFORM_ESP32_S3) || defined(PLATFORM_ESP32_C3)
     spi->ms_dlen.ms_data_bitlen = (size*8)-1;
@@ -36,6 +93,10 @@ void ICACHE_RAM_ATTR SPIExClass::_transfer(uint8_t cs_mask, uint8_t *data, uint3
 #endif
     // start the SPI module
     spi->cmd.usr = 1;
+#if !defined(PLATFORM_ESP32_S3) && !defined(PLATFORM_ESP32_C3)
+    if (releaseCs)
+        spiExKeepCs(spi, false); // CS goes high when this last piece ends
+#endif
 
     if (reading)
     {
