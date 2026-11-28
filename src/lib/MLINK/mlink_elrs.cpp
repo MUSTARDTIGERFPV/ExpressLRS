@@ -43,7 +43,7 @@ static portMUX_TYPE mlinkMux = portMUX_INITIALIZER_UNLOCKED;
 #define MLINK_PCR 2 // 0 = configured CR only, 1 = always plain (bench), 2 = adaptive
 #endif
 #ifndef MLINK_PCR_CR
-#define MLINK_PCR_CR 2 // plain CR: 1..4 = 4/5..4/8 (also the SX1280 CR code)
+#define MLINK_PCR_CR 2 // plain CR: 1..4 = 4/5..4/8 (also the CR code Radio.TxCr takes, on SX1280, LR1121 and LR2021)
 #endif
 #ifndef MLINK_PCR_PROBE_MS
 #define MLINK_PCR_PROBE_MS 1000 // while LI: probe plain this often; doubles (to 32x) each time the probe says stay LI
@@ -80,8 +80,13 @@ static uint32_t ICACHE_RAM_ATTR toaUs(const MlinkRateTab *t, uint16_t pl, bool p
     int32_t nsym;
     if (t->li && !plain)
     {
+        // the long-interleaver symbol count differs per chip family (mlink_toa.h has the formulas and sources)
         const int32_t d = t->cr == 4 ? 8 : t->cr == 2 ? 6 : 5;
-        nsym = (int32_t)mlinkCeilDiv(8 * pl * d + (sf >= 7 ? 64 : 0) + 20 * d, 4 * sf);
+#if defined(RADIO_LR1121) || defined(RADIO_LR2021)
+        nsym = mlinkLiSymbolsLr(sf, pl, d, true, false);
+#else
+        nsym = mlinkLiSymbolsSx128x(sf, pl, d, true, false);
+#endif
     }
     else
     {
@@ -267,14 +272,14 @@ void MlinkPrepareRate(uint8_t rateIdx, uint8_t sf, uint8_t crLi, uint8_t preambl
             if (!x.valid) { t = &x; break; }
     if (!t)
         return;
-    // SX1280 CR codes: 0x01..0x04 = 4/5..4/8, 0x05/0x06/0x07 = LI 4/5, 4/6, 4/8
+    // ELRS LoRa CR codes (SX1280, LR11xx and LR2021 share them): 0x01..0x04 = 4/5..4/8, 0x05/0x06/0x07 = LI 4/5, 4/6, 4/8
     t->li = crLi >= 0x05;
     t->cr = crLi == 0x07 ? 4 : crLi == 0x06 ? 2 : crLi == 0x05 ? 1 : crLi;
     t->rateIdx = rateIdx;
     t->maxLen = len;
     t->sf = sf;
     t->preamble = preamble;
-    t->preQ = (uint8_t)(4 * preamble + (sf <= 6 ? 25 : 17)); // SX128x: +6.25 symbols at SF5/6, +4.25 above
+    t->preQ = (uint8_t)(4 * preamble + (sf <= 6 ? 25 : 17)); // SX128x and LR11xx (SWDR001): +6.25 symbols at SF5/6, +4.25 above
     t->tsNs = (uint32_t)((((uint64_t)1 << sf) * 1000000000ull + bwHz / 2) / bwHz);
     t->bwHz = bwHz;
     t->frameUs = frame;
