@@ -9,8 +9,9 @@
 //                      (Hb = 0 for SF5..SF8: the header symbols carry no payload bits in LI)
 //            implicit: S = SF - 2 + 2*[SF<=6]; Nsym = ceil(8PL*d / (4S)) if 8PL*d <= 28S,
 //                      else ceil((32SF + 8PL*d - 32S) / (4SF))
-//   LR20xx:  assumed to be the LR11xx formula. Semtech's lr20xx driver was not reachable when this was written, so
-//            this is unverified; mavlink-lab/LR-PORT-BENCH.md has the measurement that settles it.
+//   LR20xx:  assumed to be the LR11xx formula. Semtech's lr20xx driver was not reachable when this was written and
+//            the LR20xx datasheet (rev 2.1) gives no LoRa ToA formula, so this is unverified;
+//            mavlink-lab/LR-PORT-BENCH.md has the measurement that settles it.
 //   The preamble/sync term P is the same on all three (SWDR001: preamble + 4 + 2*[SF<=6], plus the 1/4 symbol).
 #include <cstdint>
 

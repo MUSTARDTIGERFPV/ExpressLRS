@@ -34,10 +34,15 @@ public:
                 uint32_t flrcSyncWord, uint16_t flrcCrcSeed,
                 SX12XX_Radio_Number_t radioNumber = SX12XX_Radio_All);
     void SetFrequencyReg(uint32_t freq, SX12XX_Radio_Number_t radioNumber, bool doRx = false, uint32_t rxTime = 0);
+    // MLINK seamless rate switch: LoRa -> LoRa (explicit header) modulation change in place, keeps the frequency.
+    // ISR-safe; leaves the radios in standby (follow with RXnb/TXnb).
+    void ReconfigLoRaMlink(uint8_t bw, uint8_t sf, uint8_t cr, uint8_t preamble, uint8_t payloadLen);
     void SetOutputPower(int8_t power, bool isSubGHz = true);
     void startCWTest(uint32_t freq, SX12XX_Radio_Number_t radioNumber);
 
     bool GetFrequencyErrorbool(SX12XX_Radio_Number_t radioNumber);
+    // The LR20xx has no LoRa frequency error estimate (datasheet rev 2.1: GetLoraPacketStatus 9.9.9 carries none, and
+    // there is no FEI command), so ELRS's (and MLINK's shared) frequency correction never runs on this chip.
     bool FrequencyErrorAvailable() const { return false; }
 
     void TXnb(uint8_t *data, bool sendGeminiBuffer, uint8_t *dataGemini, SX12XX_Radio_Number_t radioNumber);
@@ -66,8 +71,17 @@ private:
     lr20xx_RadioOperatingModes_t fallBackMode;
     BufferCodec *codec;
 
-    WORD_ALIGNED_ATTR uint8_t rx_buf[32] = {};
-    WORD_ALIGNED_ATTR uint8_t rx2_buf[32] = {};
+    // 2 status bytes + payload (ReadRxFifo is a single SPI frame). MLINK: 128 B payloads, so 132 B each
+    // (+200 B RAM over the stock 32)
+    #define LR2021_RX_BUF_SIZE (RXBuffSize + 4 > 32 ? RXBuffSize + 4 : 32)
+    WORD_ALIGNED_ATTR uint8_t rx_buf[LR2021_RX_BUF_SIZE] = {};
+    WORD_ALIGNED_ATTR uint8_t rx2_buf[LR2021_RX_BUF_SIZE] = {};
+
+    // explicit-header LoRa (MLINK): what TXnb needs to swap the CR / length for one packet and restore it
+    uint8_t lastPreamble = 12;
+    uint8_t loraIq = 0;
+    uint8_t modSf = 0, modBw = 0, modCr = 0;
+    bool txCrSwapped = false;
 
     bool CheckVersion(SX12XX_Radio_Number_t radioNumber);
 
@@ -75,7 +89,10 @@ private:
 
     // LoRa functions
     void ConfigModParamsLoRa(uint8_t bw, uint8_t sf, uint8_t cr, SX12XX_Radio_Number_t radioNumber);
+    void WriteModParamsLoRa(uint8_t bw, uint8_t sf, uint8_t cr, SX12XX_Radio_Number_t radioNumber);
     void SetPacketParamsLoRa(uint8_t PreambleLength, uint8_t InvertIQ, SX12XX_Radio_Number_t radioNumber);
+    void WritePacketParamsLoRa(uint8_t PreambleLength, uint8_t payloadLen, uint8_t InvertIQ, SX12XX_Radio_Number_t radioNumber);
+    uint8_t ReadPacket(SX12XX_Radio_Number_t radioNumber, uint8_t *fifoBuf, uint8_t *out, bool clearFifo);
     // FSK functions
     void ConfigModParamsFSK(uint32_t Bitrate, uint8_t BWF, uint32_t Fdev, SX12XX_Radio_Number_t radioNumber);
     void SetPacketParamsFSK(uint8_t PreambleLength, SX12XX_Radio_Number_t radioNumber);

@@ -255,10 +255,10 @@ static_assert(LR2021_RADIO_LORA_CR_4_6 == 0x02 && LR2021_RADIO_LORA_CR_4_7 == 0x
 
 MlinkLoraParams ICACHE_RAM_ATTR mlinkLoraParams(const expresslrs_mod_settings_s *m)
 {
-    // LR2021: SF as is (the driver packs SF<<4 | BW into one byte); BW codes as Semtech's lr20xx driver numbers them,
-    // which ELRS's enum only partly lists (BW_400 = 0x0E added for MLINK). Hz as for the LR11xx family.
+    // LR2021: SF as is (the driver packs SF<<4 | BW into one byte). BW codes and Hz per the LR20xx datasheet rev 2.1,
+    // table 9-3: 0x0F = 812.5 kHz, 0x0E = 406.25 kHz (ELRS's enum lacked it; added for MLINK), 0x06 = 500 kHz
     const uint8_t bw = m->bw;
-    const uint32_t hz = bw == LR2021_RADIO_LORA_BW_800 ? 812000 : bw == LR2021_RADIO_LORA_BW_400 ? 406000
+    const uint32_t hz = bw == LR2021_RADIO_LORA_BW_800 ? 812500 : bw == LR2021_RADIO_LORA_BW_400 ? 406250
                       : bw == LR2021_RADIO_LORA_BW_500 ? 500000 : 62500;
     return MlinkLoraParams{m->sf, m->cr, hz};
 }

@@ -177,6 +177,10 @@ void LR2021Driver::Config(const uint8_t bw, const uint8_t sf, const uint8_t cr, 
 {
     PayloadLength = _PayloadLength;
     modulation = _modulation;
+    explicitHeader = false;
+    txCrSwapped = false;
+    TxCr = 0;
+    TxLen = 0;
 
     const bool isSubGHz = regfreq < 1000000000;
 
@@ -227,6 +231,10 @@ void LR2021Driver::Config(const uint8_t bw, const uint8_t sf, const uint8_t cr, 
     else
     {
         DBGLN("Config LoRa");
+        // longer than any stock OTA packet: an MLINK rung, explicit header and variable length (TxLen per packet)
+        explicitHeader = PayloadLength > 13;
+        lastPreamble = PreambleLength;
+        loraIq = inverted;
         ConfigModParamsLoRa(bw, sf, cr, radioNumber);
         SetPacketParamsLoRa(PreambleLength, inverted, radioNumber);
     }
@@ -256,18 +264,26 @@ void LR2021Driver::Config(const uint8_t bw, const uint8_t sf, const uint8_t cr, 
     CHECK("LR2021_SYSTEM_CLEAR_TX_FIFO_OC", hal.WriteCommand(LR2021_SYSTEM_CLEAR_TX_FIFO_OC, radioNumber));
 }
 
+void ICACHE_RAM_ATTR LR2021Driver::WriteModParamsLoRa(const uint8_t bw, const uint8_t sf, const uint8_t cr, const SX12XX_Radio_Number_t radioNumber)
+{
+    // 8.3.1 SetModulationParams (datasheet 9.9.1): sf<<4 | bw, then cr<<4 | ldro (0: off, right for SF5..SF10)
+    const uint8_t buf[] {
+        static_cast<uint8_t>(sf << 4 | bw),
+        static_cast<uint8_t>(cr << 4),
+    };
+    CHECK("LR2021_RADIO_SET_LORA_MODULATION_PARAM_OC", hal.WriteCommand(LR2021_RADIO_SET_LORA_MODULATION_PARAM_OC, buf, sizeof(buf), radioNumber));
+}
+
 void LR2021Driver::ConfigModParamsLoRa(const uint8_t bw, const uint8_t sf, const uint8_t cr, const SX12XX_Radio_Number_t radioNumber)
 {
     // 8.1.1 SetPacketType
     constexpr uint8_t packetType = LR2021_RADIO_PKT_TYPE_LORA;
     CHECK("LR2021_RADIO_SET_PKT_TYPE_OC", hal.WriteCommand(LR2021_RADIO_SET_PKT_TYPE_OC, &packetType, 1, radioNumber));
 
-    // 8.3.1 SetModulationParams
-    const uint8_t buf[] {
-        static_cast<uint8_t>(sf << 4 | bw),
-        static_cast<uint8_t>(cr << 4),
-    };
-    CHECK("LR2021_RADIO_SET_LORA_MODULATION_PARAM_OC", hal.WriteCommand(LR2021_RADIO_SET_LORA_MODULATION_PARAM_OC, buf, sizeof(buf), radioNumber));
+    modSf = sf;
+    modBw = bw;
+    modCr = cr;
+    WriteModParamsLoRa(bw, sf, cr, radioNumber);
 
     if (radioNumber & SX12XX_Radio_1 && radio1isSubGHz)
     {
@@ -285,6 +301,11 @@ void LR2021Driver::ConfigModParamsLoRa(const uint8_t bw, const uint8_t sf, const
 
 void LR2021Driver::SetPacketParamsLoRa(const uint8_t PreambleLength, const uint8_t InvertIQ, const SX12XX_Radio_Number_t radioNumber)
 {
+    if (explicitHeader)
+    {
+        WritePacketParamsLoRa(PreambleLength, PayloadLength, InvertIQ, radioNumber);
+        return;
+    }
 #if defined(DEBUG_FREQ_CORRECTION) // TODO Check if this available with the LR2021?
     constexpr lr20xx_RadioLoRaPacketLengthsModes_t packetLengthType = LR2021_LORA_PACKET_EXPLICIT;
 #else
@@ -299,6 +320,34 @@ void LR2021Driver::SetPacketParamsLoRa(const uint8_t PreambleLength, const uint8
         static_cast<uint8_t>(packetLengthType << 2 | InvertIQ),
     };
     CHECK("LR2021_RADIO_SET_LORA_PACKET_PARAMS_OC", hal.WriteCommand(LR2021_RADIO_SET_LORA_PACKET_PARAMS_OC, buf, sizeof(buf), radioNumber));
+}
+
+// Explicit header, CRC off (MLINK). Datasheet 9.9.3: on TX payload_len is the packet's length; on RX it is the
+// longest length accepted (longer ones raise a header error), so between packets it holds the rung's maximum.
+void ICACHE_RAM_ATTR LR2021Driver::WritePacketParamsLoRa(const uint8_t PreambleLength, const uint8_t payloadLen, const uint8_t InvertIQ, const SX12XX_Radio_Number_t radioNumber)
+{
+    const uint8_t buf[] {
+        static_cast<uint8_t>(PreambleLength >> 8),
+        PreambleLength,
+        payloadLen,
+        static_cast<uint8_t>(LR2021_LORA_PACKET_EXPLICIT << 2 | InvertIQ),
+    };
+    CHECK("LR2021_RADIO_SET_LORA_PACKET_PARAMS_OC", hal.WriteCommand(LR2021_RADIO_SET_LORA_PACKET_PARAMS_OC, buf, sizeof(buf), radioNumber));
+}
+
+void ICACHE_RAM_ATTR LR2021Driver::ReconfigLoRaMlink(uint8_t bw, uint8_t sf, uint8_t cr, uint8_t preamble, uint8_t payloadLen)
+{
+    // the MLINK rungs are all 2.4 GHz LoRa, like the rate this follows, so RX path, PA and band stay as they are
+    SetMode(LR2021_MODE_STDBY_RC, SX12XX_Radio_All);
+    modSf = sf;
+    modBw = bw;
+    modCr = cr;
+    WriteModParamsLoRa(bw, sf, cr, SX12XX_Radio_All);
+    PayloadLength = payloadLen;
+    explicitHeader = true;
+    txCrSwapped = false;
+    lastPreamble = preamble;
+    WritePacketParamsLoRa(preamble, payloadLen, loraIq, SX12XX_Radio_All);
 }
 
 void LR2021Driver::ConfigModParamsFSK(const uint32_t Bitrate, const uint8_t BWF, const uint32_t Fdev, const SX12XX_Radio_Number_t radioNumber)
@@ -574,7 +623,7 @@ void ICACHE_RAM_ATTR LR2021Driver::SetPaConfig(const bool isSubGHz, const SX12XX
     }
 }
 
-void LR2021Driver::SetMode(const lr20xx_RadioOperatingModes_t OPmode, const SX12XX_Radio_Number_t radioNumber)
+void ICACHE_RAM_ATTR LR2021Driver::SetMode(const lr20xx_RadioOperatingModes_t OPmode, const SX12XX_Radio_Number_t radioNumber)
 {
     WORD_ALIGNED_ATTR uint8_t buf[5] = {0};
 
@@ -680,6 +729,16 @@ void ICACHE_RAM_ATTR LR2021Driver::TXnbISR()
     endTX = micros();
     DBGLN("TOA: %d", endTX - beginTX);
 #endif
+    if (explicitHeader && transmittingRadio != SX12XX_Radio_NONE)
+    {
+        // back to the configured CR and the longest length for receiving (the radio is in FS after TX)
+        if (txCrSwapped)
+        {
+            WriteModParamsLoRa(modBw, modSf, modCr, transmittingRadio);
+            txCrSwapped = false;
+        }
+        WritePacketParamsLoRa(lastPreamble, PayloadLength, loraIq, transmittingRadio);
+    }
     CommitOutputPower();
     TXdoneCallback();
 }
@@ -718,17 +777,38 @@ void ICACHE_RAM_ATTR LR2021Driver::TXnb(uint8_t *data, const bool sendGeminiBuff
         }
     }
 
-    WORD_ALIGNED_ATTR uint8_t outBuffer[32] = {0};
-    codec->encode(outBuffer, data, PayloadLength);
+    uint8_t txLen = PayloadLength;
+    if (explicitHeader)
+    {
+        // explicit header: this packet's length (and, per-packet CR, its CR) go into the radio before the TX.
+        // Out of RX first: the parameters are only changed in FS/standby.
+        txLen = TxLen ? TxLen : PayloadLength;
+        if (txLen > RXBuffSize)
+            txLen = RXBuffSize;
+        TxLen = 0;
+        SetMode(fallBackMode, radioNumber);
+        if (TxCr && TxCr != modCr)
+        {
+            // per-packet CR, this packet only (the receiver, configured LI, reads the CR from the explicit header)
+            WriteModParamsLoRa(modBw, modSf, TxCr, radioNumber);
+            txCrSwapped = true;
+        }
+        WritePacketParamsLoRa(lastPreamble, txLen, loraIq, radioNumber);
+    }
+    TxCr = 0;
+
+    // above 62 B SPIEx sends the FIFO write in pieces with CS held
+    WORD_ALIGNED_ATTR uint8_t outBuffer[WORD_PADDED(RXBuffSize) > 32 ? WORD_PADDED(RXBuffSize) : 32] = {0};
+    codec->encode(outBuffer, data, txLen);
     if (sendGeminiBuffer)
     {
-        CHECK("LR2021_RADIO_WRITE_TX_FIFO", hal.WriteCommand(LR2021_RADIO_WRITE_TX_FIFO, outBuffer, PayloadLength, SX12XX_Radio_1));
-        codec->encode(outBuffer, dataGemini, PayloadLength);
-        CHECK("LR2021_RADIO_WRITE_TX_FIFO", hal.WriteCommand(LR2021_RADIO_WRITE_TX_FIFO, outBuffer, PayloadLength, SX12XX_Radio_2));
+        CHECK("LR2021_RADIO_WRITE_TX_FIFO", hal.WriteCommand(LR2021_RADIO_WRITE_TX_FIFO, outBuffer, txLen, SX12XX_Radio_1));
+        codec->encode(outBuffer, dataGemini, txLen);
+        CHECK("LR2021_RADIO_WRITE_TX_FIFO", hal.WriteCommand(LR2021_RADIO_WRITE_TX_FIFO, outBuffer, txLen, SX12XX_Radio_2));
     }
     else
     {
-        CHECK("LR2021_RADIO_WRITE_TX_FIFO", hal.WriteCommand(LR2021_RADIO_WRITE_TX_FIFO, outBuffer, PayloadLength, radioNumber));
+        CHECK("LR2021_RADIO_WRITE_TX_FIFO", hal.WriteCommand(LR2021_RADIO_WRITE_TX_FIFO, outBuffer, txLen, radioNumber));
     }
     SetMode(LR2021_MODE_TX, radioNumber);
 #ifdef DEBUG_LLCC68_OTA_TIMING
@@ -777,15 +857,34 @@ void ICACHE_RAM_ATTR LR2021Driver::DecodeRssiSnr(const SX12XX_Radio_Number_t rad
 #endif
 }
 
+// One packet out of the RX FIFO (then cleared). Explicit header (MLINK): its length first, from GetRxPktLength
+// (datasheet 7.3.10: opcode 0x0212, a two-frame read, 16-bit big-endian length after the 2 status bytes).
+// ReadRxFifo is a single frame with the data right after the 2 status bytes (5.4.1.3). Returns the payload length.
+uint8_t ICACHE_RAM_ATTR LR2021Driver::ReadPacket(const SX12XX_Radio_Number_t radioNumber, uint8_t *fifoBuf, uint8_t *out, const bool clearFifo)
+{
+    uint8_t len = PayloadLength;
+    if (explicitHeader)
+    {
+        uint8_t pl[4] = {};
+        CHECK("LR2021_RADIO_GET_RX_PKT_LENGTH_OC", hal.WriteCommand(LR2021_RADIO_GET_RX_PKT_LENGTH_OC, radioNumber));
+        CHECK("LR2021_RADIO_GET_RX_PKT_LENGTH_OC", hal.ReadCommand(pl, sizeof(pl), radioNumber));
+        const uint16_t l = (uint16_t)(pl[2] << 8 | pl[3]);
+        len = l > RXBuffSize ? RXBuffSize : (uint8_t)l;
+    }
+    memset(fifoBuf, 0, len + 2);
+    fifoBuf[0] = LR2021_RADIO_READ_RX_FIFO >> 8;
+    fifoBuf[1] = LR2021_RADIO_READ_RX_FIFO;
+    CHECK("LR2021_RADIO_READ_RX_FIFO", hal.ReadCommand(fifoBuf, len + 2, radioNumber));
+    codec->decode(out, fifoBuf + 2, len);
+    if (clearFifo)
+        CHECK("CLEAR", hal.WriteCommand(LR2021_SYSTEM_CLEAR_RX_FIFO_OC, radioNumber));
+    return len;
+}
+
 bool ICACHE_RAM_ATTR LR2021Driver::RXnbISR(const SX12XX_Radio_Number_t radioNumber)
 {
     // GetPacket
-    memset(rx_buf, 0, sizeof(rx_buf));
-    rx_buf[0] = LR2021_RADIO_READ_RX_FIFO >> 8;
-    rx_buf[1] = LR2021_RADIO_READ_RX_FIFO;
-    CHECK("LR2021_RADIO_READ_RX_FIFO", hal.ReadCommand(rx_buf, PayloadLength + 2, radioNumber));
-    codec->decode(RXdataBuffer, rx_buf + 2, PayloadLength);
-    CHECK("CLEAR", hal.WriteCommand(LR2021_SYSTEM_CLEAR_RX_FIFO_OC, radioNumber));
+    RXdataLength = ReadPacket(radioNumber, rx_buf, RXdataBuffer, true);
     if (!RXdoneCallback(SX12XX_RX_OK))
     {
         DecodeRssiSnr(radioNumber);
@@ -823,7 +922,9 @@ int8_t ICACHE_RAM_ATTR LR2021Driver::GetRssiInst(const SX12XX_Radio_Number_t rad
 void ICACHE_RAM_ATTR LR2021Driver::CheckForSecondPacket()
 {
     hasSecondRadioGotData = false;
-    if (GPIO_PIN_NSS_2 != UNDEF_PIN)
+    // KeepOtherRadioIrq (MLINK multi-radio speed): the other radio holds a different packet. GetIrqStatus() reads AND
+    // clears the IRQ on this chip, so looking would eat that packet before its own DIO ISR gets to it: leave it alone.
+    if (GPIO_PIN_NSS_2 != UNDEF_PIN && !KeepOtherRadioIrq)
     {
         constexpr SX12XX_Radio_Number_t radio[2] = {SX12XX_Radio_1, SX12XX_Radio_2};
         const uint8_t processingRadioIdx = (instance->processingPacketRadio == SX12XX_Radio_1) ? 0 : 1;
@@ -831,11 +932,8 @@ void ICACHE_RAM_ATTR LR2021Driver::CheckForSecondPacket()
         const uint32_t secondIrqStatus = instance->GetIrqStatus(radio[secondRadioIdx]);
         if (secondIrqStatus & LR2021_IRQ_RX_DONE)
         {
-            memset(rx2_buf, 0, sizeof(rx2_buf));
-            rx2_buf[0] = LR2021_RADIO_READ_RX_FIFO >> 8;
-            rx2_buf[1] = LR2021_RADIO_READ_RX_FIFO;
-            CHECK("LR2021_RADIO_READ_RX_FIFO", hal.ReadCommand(rx2_buf, PayloadLength + 2, radio[secondRadioIdx]));
-            codec->decode(RXdataBufferSecond, rx2_buf + 2, PayloadLength);
+            // stock leaves this FIFO uncleared; MLINK (explicit header) clears it so the next read starts at a packet
+            RXdataLengthSecond = ReadPacket(radio[secondRadioIdx], rx2_buf, RXdataBufferSecond, explicitHeader);
             hasSecondRadioGotData = true;
         }
     }
