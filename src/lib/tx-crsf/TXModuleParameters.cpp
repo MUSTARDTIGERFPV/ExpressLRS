@@ -21,27 +21,29 @@
                                ";AUX9" LUASYM_ARROW_UP ";AUX9" LUASYM_ARROW_DN ";AUX10" LUASYM_ARROW_UP ";AUX10" LUASYM_ARROW_DN \
                                ";AUX11" LUASYM_ARROW_UP ";AUX11" LUASYM_ARROW_DN ";AUX12" LUASYM_ARROW_UP ";AUX12" LUASYM_ARROW_DN
 
-#if defined(RADIO_SX127X)
-#define STR_LUA_PACKETRATES \
-    "D50Hz(-112dBm);25Hz(-123dBm);50Hz(-120dBm);100Hz(-117dBm);100Hz Full(-112dBm);200Hz(-112dBm)"
-#elif defined(RADIO_SX128X)
+// MLINK rungs are the highest rate indices on every 2.4 GHz chip (the list runs from the last index down). They are
+// never offered, the names just keep the list lined up with the indices.
 #if defined(MLINK)
 #define STR_LUA_MLINK "M150(-117dBm);M100(-114dBm);M60(-112dBm);M20(-107dBm);"
 #else
 #define STR_LUA_MLINK ""
 #endif
+#if defined(RADIO_SX127X)
+#define STR_LUA_PACKETRATES \
+    "D50Hz(-112dBm);25Hz(-123dBm);50Hz(-120dBm);100Hz(-117dBm);100Hz Full(-112dBm);200Hz(-112dBm)"
+#elif defined(RADIO_SX128X)
 #define STR_LUA_PACKETRATES STR_LUA_MLINK \
 "50Hz(-115dBm);100Hz Full(-112dBm);150Hz(-112dBm);250Hz(-108dBm);333Hz Full(-105dBm);500Hz(-105dBm);" \
 "D250(-104dBm);D500(-104dBm);F500(-104dBm);F1000(-104dBm)"
 #elif defined(RADIO_LR1121)
-#define STR_LUA_PACKETRATES \
+#define STR_LUA_PACKETRATES STR_LUA_MLINK \
     "100Hz Full(-112dBm);150Hz(-112dBm);" \
     "50Hz(-115dBm);100Hz Full(-112dBm);150Hz(-112dBm);250Hz(-108dBm);333Hz Full(-105dBm);500Hz(-105dBm);" \
     "DK250(-103dBm);DK500(-103dBm);K1000(-103dBm);" \
     "D50Hz(-112dBm);25Hz(-123dBm);50Hz(-120dBm);100Hz(-117dBm);100Hz Full(-112dBm);200Hz(-112dBm);200Hz Full(-111dBm);250Hz(-111dBm);" \
     "K1000 Full(-101dBm)"
 #elif defined(RADIO_LR2021)
-#define STR_LUA_PACKETRATES \
+#define STR_LUA_PACKETRATES STR_LUA_MLINK \
     "100Hz Full(-112dBm);150Hz(-112dBm);" \
     "50Hz(-115dBm);100Hz Full(-112dBm);150Hz(-112dBm);250Hz(-108dBm);333Hz Full(-105dBm);500Hz(-105dBm);" \
     "DK250(-103dBm);DK500(-103dBm);K1000(-103dBm);" \
