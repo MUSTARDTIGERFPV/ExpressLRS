@@ -1082,6 +1082,10 @@ void LostConnection(bool resumeRx)
     LPF_OffsetDx.init(0);
     alreadyTLMresp = false;
     OtaResetChannelDataComplete();
+#if defined(MLINK)
+    // a switch heard before the loss is void: the TX drops its own, and both meet on the rendezvous rung
+    MlinkCancelSwitch();
+#endif
 
     if (!InBindingMode)
     {

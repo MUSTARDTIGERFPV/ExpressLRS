@@ -30,6 +30,7 @@ uint32_t MlinkFrameUs();
 bool MlinkTxScheduleSwitch(uint8_t rateIdx, uint32_t nonceNow, uint8_t inFrames);
 int16_t MlinkSwitchDue(uint32_t nonce);
 int16_t MlinkPendingSwitch();
+void MlinkCancelSwitch(); // the link is gone, or a rate was set outside a switch: drop the pending one
 // switch bookkeeping (bench): announcements scheduled / ignored (one already pending) / applied, and the pending one
 struct MlinkSwStats { uint32_t sched, ignored, applied; int16_t pendRate; uint8_t pendNonce; };
 MlinkSwStats MlinkSwitchStats();

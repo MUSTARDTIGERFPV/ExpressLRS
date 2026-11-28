@@ -49,6 +49,8 @@ for i in range(N):
     lost, reached, t_reach, lq_min = False, False, None, 100
     while time.time() - t0 < TMO:
         c.mav.heartbeat_send(6, 8, 0, 0, 0)
+        while c.recv_msg() is not None:  # keep the bridge's socket drained
+            pass
         time.sleep(0.5)
         d, pos = tail_from(pos)
         for cs, rate, lq in rx_re.findall(d):

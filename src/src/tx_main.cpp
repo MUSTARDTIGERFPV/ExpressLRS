@@ -589,7 +589,20 @@ static void ICACHE_RAM_ATTR mlinkApplyRadioRate(uint8_t idx)
 #define MLINK_AR_LQ_UP 70    // a faster rate is only tried from a link that is mostly getting through
 #endif
 #ifndef MLINK_AR_ANNOUNCE
-#define MLINK_AR_ANNOUNCE 5  // frames a switch is announced for (in every uplink) before it takes effect
+#define MLINK_AR_ANNOUNCE 5  // fewest frames a switch is announced for (in every uplink) before it takes effect
+#endif
+// The announcement is sized so the RX misses every copy with odds below MLINK_AR_MISS_PPM (losses taken as
+// independent: (1 - LQ)^frames), and spans at least MLINK_AR_ANNOUNCE_MIN_MS so one fade at M20 (100 ms = 5 frames)
+// can't eat all of it. Capped at MLINK_AR_ANNOUNCE_MAX_MS: a step down that waits longer than that is worse than the
+// odds it buys. A missed switch costs the grace period plus a rendezvous (~8-10 s).
+#ifndef MLINK_AR_MISS_PPM
+#define MLINK_AR_MISS_PPM 100 // 1e-4
+#endif
+#ifndef MLINK_AR_ANNOUNCE_MIN_MS
+#define MLINK_AR_ANNOUNCE_MIN_MS 300
+#endif
+#ifndef MLINK_AR_ANNOUNCE_MAX_MS
+#define MLINK_AR_ANNOUNCE_MAX_MS 2000
 #endif
 #ifndef MLINK_AR_HOLD_MS
 #define MLINK_AR_HOLD_MS 1000
@@ -612,9 +625,26 @@ static void ICACHE_RAM_ATTR mlinkApplyRadioRate(uint8_t idx)
 // MLINK link adaptation (TX, loop context): RSSI margin = min(up, down RSSI) - rate sensitivity. RSSI does not depend
 // on the rate, so it also predicts the margin a faster rate would have (SNR would not: it scales with bandwidth).
 static int16_t mlinkPinnedRate = -1;
+// frames to announce a switch for at the current rung, given the LQ the RX is getting our uplinks at
+static uint8_t mlinkAnnounceFrames(uint8_t lq)
+{
+  const uint32_t frameUs = std::max<uint32_t>(MlinkFrameUs(), 1000);
+  const uint32_t minK = std::max<uint32_t>(MLINK_AR_ANNOUNCE, (MLINK_AR_ANNOUNCE_MIN_MS * 1000U + frameUs - 1) / frameUs);
+  // the switch frame is named by nonce & 0xFF: stay well inside half the nonce space
+  const uint32_t maxK = std::min<uint32_t>(100, std::max<uint32_t>(minK, MLINK_AR_ANNOUNCE_MAX_MS * 1000U / frameUs));
+  uint32_t k = minK;
+  if (lq < 100)
+  {
+    // smallest k with (1 - lq)^k < MLINK_AR_MISS_PPM / 1e6; lq 0 means no evidence it gets through at all
+    const float miss = (100 - lq) / 100.0f;
+    const float want = logf(MLINK_AR_MISS_PPM / 1e6f) / logf(miss);
+    k = (lq == 0) ? maxK : std::max<uint32_t>(k, (uint32_t)ceilf(want));
+  }
+  return (uint8_t)std::min(k, maxK);
+}
 #if defined(BENCH_STATS)
 static volatile int16_t benchArRssi, benchArMargin, benchArUpMargin;
-static volatile uint8_t benchArGood, benchArBad, benchArLq;
+static volatile uint8_t benchArGood, benchArBad, benchArLq, benchArAnn;
 #endif
 static void mlinkAutoRate(uint32_t now)
 {
@@ -626,7 +656,12 @@ static void mlinkAutoRate(uint32_t now)
     pinned = cmd;
   static uint32_t connectedSince = 0;
   if (connectionState != connected)
+  {
     connectedSince = 0;
+    // a switch announced into a link that then dropped never happened: the RX meets us on the rendezvous rung
+    if (MlinkPendingSwitch() >= 0)
+      MlinkCancelSwitch();
+  }
   else if (!connectedSince)
     connectedSince = now;
   if (!OtaIsMlink || connectionState != connected || MlinkPendingSwitch() >= 0 || now - lastEval < 100)
@@ -635,7 +670,15 @@ static void mlinkAutoRate(uint32_t now)
   {
     lastEval = now;
     if (ExpressLRS_currAirRate_Modparams->index != pinned)
-      MlinkTxScheduleSwitch((uint8_t)pinned, OtaNonce, MLINK_AR_ANNOUNCE);
+    {
+      const uint8_t annFrames = mlinkAnnounceFrames(linkStats.uplink_Link_quality);
+      if (MlinkTxScheduleSwitch((uint8_t)pinned, OtaNonce, annFrames))
+      {
+#if defined(BENCH_STATS)
+        benchArAnn = annFrames;
+#endif
+      }
+    }
     return;
   }
   lastEval = now;
@@ -736,11 +779,16 @@ static void mlinkAutoRate(uint32_t now)
 #if defined(BENCH_STATS)
   benchArGood = goodCnt; benchArBad = badCnt;
 #endif
-  if (target >= 0 && MlinkTxScheduleSwitch((uint8_t)target, OtaNonce, MLINK_AR_ANNOUNCE))
+  // the RX has to hear the announcement: size it on the worse of our LQ estimate and the RX's uplink LQ
+  const uint8_t annFrames = mlinkAnnounceFrames(early ? lq : std::min(lq, linkStats.uplink_Link_quality));
+  if (target >= 0 && MlinkTxScheduleSwitch((uint8_t)target, OtaNonce, annFrames))
   {
     holdUntil = now + MLINK_AR_HOLD_MS;
     badCnt = goodCnt = 0;
-    DBGLN("mlink rate %u -> %u (rssi %d lq %u)", ExpressLRS_currAirRate_Modparams->index, target, rssi, lq);
+#if defined(BENCH_STATS)
+    benchArAnn = annFrames;
+#endif
+    DBGLN("mlink rate %u -> %u (rssi %d lq %u ann %u)", ExpressLRS_currAirRate_Modparams->index, target, rssi, lq, annFrames);
   }
 }
 #endif
@@ -2006,10 +2054,10 @@ void loop()
         (unsigned)ExpressLRS_currAirRate_Modparams->index, linkStats.downlink_Link_quality, linkStats.downlink_RSSI_1,
         linkStats.downlink_SNR, (unsigned)config.GetLinkMode(), (unsigned)ExpressLRS_currTlmDenom, uartInputBuffer.size());
       TxUSB->printf("#TXA ant=%u rssi1=%d rssi2=%d\n", (unsigned)config.GetAntennaMode(), (int)linkStats.downlink_RSSI_1, (int)linkStats.downlink_RSSI_2);
-      TxUSB->printf("#TXL frames=%u miss=%u rxdSet=%u rxdBusy=%u lqraw=%u cnt=%u | ar pin=%d rssi=%d m=%d mUp=%d lq=%u good=%u bad=%u pend=%d\n",
+      TxUSB->printf("#TXL frames=%u miss=%u rxdSet=%u rxdBusy=%u lqraw=%u cnt=%u | ar pin=%d rssi=%d m=%d mUp=%d lq=%u good=%u bad=%u pend=%d ann=%u\n",
         (unsigned)benchFrames, (unsigned)benchFrameMiss, (unsigned)benchRxdSet, (unsigned)benchRxdBusy, (unsigned)LqTQly.getLQRaw(),
         (unsigned)LqTQly.getCount(), (int)mlinkPinnedRate, (int)benchArRssi, (int)benchArMargin, (int)benchArUpMargin, (unsigned)benchArLq,
-        (unsigned)benchArGood, (unsigned)benchArBad, (int)MlinkPendingSwitch());
+        (unsigned)benchArGood, (unsigned)benchArBad, (int)MlinkPendingSwitch(), (unsigned)benchArAnn);
 #if defined(MLINK)
       if (mlinkEp)
         TxUSB->printf("#TXM fIn=%u fOut=%u fBad=%u strIn=%u strSent=%u sup=%u relIn=%u relOut=%u seg=%u retx=%u pTx=%u pRx=%u dMiss=%u relDropFull=%u txCum=%u rxCum=%u rxBm=%04x nextSeq=%u dup=%u\n", mlinkEp->st.framesIn, mlinkEp->st.framesOut, mlinkEp->st.framesBad, mlinkEp->st.strIn, mlinkEp->st.strSent, mlinkEp->st.strSuperseded, mlinkEp->st.relBytesIn, mlinkEp->st.relBytesOut, mlinkEp->st.segSent, mlinkEp->st.segRetx, mlinkEp->st.pktTx, mlinkEp->st.pktRx, mlinkEp->st.deltaMiss, mlinkEp->st.relDropFull, mlinkEp->st.dbgTxCum, mlinkEp->st.dbgRxCum, mlinkEp->st.dbgRxBm, mlinkEp->st.dbgNextSeq, mlinkEp->st.segDupRx);
