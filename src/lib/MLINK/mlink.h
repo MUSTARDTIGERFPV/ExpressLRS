@@ -425,6 +425,11 @@ public:
     volatile int8_t localLossCmd = -1;
     // command 31013 param1 = multi-radio mode for MLINK: 0 off, 1 redundancy, 2 speed; -1 = none pending
     volatile int8_t localMrCmd = -1;
+    // bench: command 31014 param1 = virtual path loss dB taken off the RSSI/SNR the TX's auto-rate and dynamic power
+    // see, param2 = dynamic power 0/1, param3 = power level 0..7 (-1 = keep); localPathCmd -1 = none pending
+    volatile int16_t localPathCmd = -1;
+    volatile int8_t localDynCmd = -1, localPwrCmd = -1;
+    volatile int8_t localDnOffCmd = 0; // param4: dB the downlink loses less than the uplink (an RX running more power)
     // bench: command 31012 param1 = co-located burst length us, param2 = % of uplinks; -1 = none pending
     volatile int32_t localBurstUs = -1;
     volatile int8_t localBurstPct = -1;

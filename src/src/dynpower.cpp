@@ -49,6 +49,15 @@ static int8_t dynpower_updated;
 static uint32_t dynpower_last_linkstats_millis;
 static uint8_t dynpower_curr_rf_idx;
 
+#if defined(MLINK)
+// MLINK auto-rate (tx_main) holds power decreases while a faster rung needs the power: the rate steps up before
+// power comes down. The overload decrease (RX LNA saturated) is never held.
+bool MlinkDynPowerHoldDown();
+static bool DynamicPower_HoldDown() { return MlinkDynPowerHoldDown(); }
+#else
+static bool DynamicPower_HoldDown() { return false; }
+#endif
+
 static void DynamicPower_SetToConfigPower()
 {
     POWERMGNT::setPower((PowerLevels_e)config.GetPower());
@@ -180,7 +189,7 @@ void DynamicPower_Update(uint32_t now)
         DBGLN("+power (rssi)");
         POWERMGNT::incPower();
       }
-      else if (avg_rssi > rssi_dec_threshold && lq_avg >= DYNPOWER_LQ_THRESH_DN)
+      else if (avg_rssi > rssi_dec_threshold && lq_avg >= DYNPOWER_LQ_THRESH_DN && !DynamicPower_HoldDown())
       {
         DBGVLN("-power (rssi)"); // Verbose because this spams when idle
         POWERMGNT::decPower();
@@ -226,7 +235,7 @@ void DynamicPower_Update(uint32_t now)
     // =============  SNR-based power increment ==============
     // Decrease the power if SNR above threshold and LQ is good
     // Increase the power for each (X) SNR below the threshold
-    if (snrScaled >= snr_stat_threshold_dn && lq_avg >= DYNPOWER_LQ_THRESH_DN)
+    if (snrScaled >= snr_stat_threshold_dn && lq_avg >= DYNPOWER_LQ_THRESH_DN && !DynamicPower_HoldDown())
     {
       if(POWERMGNT::currPower() > MinPower) // prevent spamming when idle
       {
