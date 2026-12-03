@@ -69,6 +69,10 @@ bool MlinkCrcOk(const uint8_t *pkt, uint8_t len);
 // serial side, from the main loop (takes the lock in small pieces)
 void MlinkSerialIn(const uint8_t *d, uint32_t n);
 uint16_t MlinkSerialOut(uint8_t *d, uint16_t max);
+class Print;
+// MlinkSerialOut into a port without blocking loop(): only what the port takes right now. tap (optional) sees the
+// same bytes (the TX's backpack copy).
+void MlinkSerialDrain(Print *port, void (*tap)(const uint8_t *, uint16_t) = nullptr);
 // the radios' own CRSF (RX Lua parameters, device info, MSP commands) over the reliable lane
 bool MlinkCrsfSend(const uint8_t *frame, uint8_t len);
 uint8_t MlinkCrsfRecv(uint8_t *frame, uint8_t max);
