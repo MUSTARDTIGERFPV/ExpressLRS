@@ -395,8 +395,16 @@ void MlinkCancelSwitch()
     MLINK_UNLOCK();
 }
 
-static volatile bool txLastSync = false;
-bool ICACHE_RAM_ATTR MlinkLastUplinkWasSync() { return txLastSync; }
+static volatile bool txLastSync = false; // the last uplink was no MLINK packet (a SYNC, or none at all)
+bool ICACHE_RAM_ATTR MlinkLastUplinkNotMlink() { return txLastSync; }
+
+void ICACHE_RAM_ATTR MlinkTxSkipped()
+{
+    // like a SYNC: the RX hears no announcement, so it uses gDef next frame, and its next "got your last" is not about
+    // our last MLINK packet (the previous downlink answered that one already)
+    txCurGrant = cur->gDef;
+    txLastSync = true;
+}
 
 uint8_t ICACHE_RAM_ATTR MlinkSyncPadLen()
 {
@@ -471,7 +479,7 @@ MlinkSwStats MlinkSwitchStats() { return MlinkSwStats{swSched, swIgnored, swAppl
 
 // bench loss injection (TX): uplinks are not transmitted / downlinks discarded with this probability
 static volatile uint8_t injLossPct = 0;
-static uint32_t injRng = 0x12345678;
+[[maybe_unused]] static uint32_t injRng = 0x12345678; // unused in a release build (no loss injection)
 bool ICACHE_RAM_ATTR MlinkInjectLoss()
 {
 #if !MLINK_LOCAL_CMDS
@@ -882,7 +890,7 @@ void ICACHE_RAM_ATTR MlinkOnPacket(const uint8_t *pkt, uint8_t len)
     mlinkEp->onPacket(pkt, len, now, slot);
     if (!slot)
     {
-        // a downlink after our SYNC: its ack bit is about the SYNC (never fed to the RX endpoint), not our last
+        // a downlink after our SYNC (or after an uplink LBT kept off the air): its ack bit is not about our last
         // MLINK packet, which the previous downlink already answered. Counting it again was a phantom loss.
         if (!(mlinkEp->isGround() && txLastSync))
             pcrFeedback(mlinkEp->peerGotLast, now);
