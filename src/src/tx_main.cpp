@@ -363,7 +363,7 @@ static bool ICACHE_RAM_ATTR ProcessDownlinkPacket(SX12xxDriverCommon::rx_status 
     mlinkSlotsGot |= (pkt[0] & 0x10) ? 2 : 1;
     // after a SYNC frame the RX's "got your last" bit says nothing about our MLINK uplinks (the RX does not feed a
     // SYNC to the endpoint): keep that downlink out of the auto-rate ack counts, like the per-packet CR feedback
-    const bool afterSync = MlinkLastUplinkWasSync();
+    const bool afterSync = MlinkLastUplinkNotMlink();
     MlinkOnPacket(pkt, len);
     if (!(pkt[0] & 0x10) && !afterSync)
     {
@@ -1112,6 +1112,9 @@ void ICACHE_RAM_ATTR SendRCdataToRF()
   static WORD_ALIGNED_ATTR uint8_t mlinkPktB[RXBuffSize]; // multi-radio speed: packet B (second frequency)
   uint8_t mlinkLen = 0;
   bool mlinkHasB = false;
+  // LBT: the radios whose channel is clear, checked before the uplink is built (All without LBT)
+  SX12XX_Radio_Number_t mlinkClear = SX12XX_Radio_All;
+  [[maybe_unused]] bool mlinkLbtChecked = false;
 #endif
 
   const bool isTlmDisarmed = config.GetTlm() == TLM_RATIO_DISARMED;
@@ -1150,7 +1153,17 @@ void ICACHE_RAM_ATTR SendRCdataToRF()
       if (dontSendChannelData)
         rc.full.rc.packetType = PACKET_TYPE_DATA; // no fresh RC: the RX must not output channels
       MlinkTxSetQuiet(connectionState != connected);
-      mlinkLen = MlinkBuildUplink(mlinkPkt, (uint8_t *)&rc, mlinkPktB, &mlinkHasB);
+      if (LbtIsEnabled)
+      {
+        // before the build: building commits ARQ, stream and grant state for a packet that then has to go out
+        mlinkClear = LbtChannelIsClear(isDualRadio() ? SX12XX_Radio_All : SX12XX_Radio_1);
+        mlinkLbtChecked = true;
+        // speed: A must go on radio 1 (the primary frequency), B alone is no use
+        if (isDualRadio() && MlinkMrMode() == MLINK_MR_SPEED && !(mlinkClear & SX12XX_Radio_1))
+          mlinkClear = SX12XX_Radio_NONE;
+      }
+      if (mlinkClear != SX12XX_Radio_NONE)
+        mlinkLen = MlinkBuildUplink(mlinkPkt, (uint8_t *)&rc, mlinkClear == SX12XX_Radio_All ? mlinkPktB : nullptr, &mlinkHasB);
     }
     else
 #endif
@@ -1222,8 +1235,25 @@ void ICACHE_RAM_ATTR SendRCdataToRF()
   }
 
 #if defined(Regulatory_Domain_EU_CE_2400)
+#if defined(MLINK)
+  if (mlinkLbtChecked)
+    transmittingRadio = (SX12XX_Radio_Number_t)(transmittingRadio & mlinkClear); // checked before the build
+  else
+#endif
   transmittingRadio = LbtChannelIsClear(transmittingRadio);   // weed out the radio(s) if channel in use
 
+#if defined(MLINK)
+  if (transmittingRadio == SX12XX_Radio_NONE && OtaIsMlink)
+  {
+    // MLINK: nothing was built. The RX still sends its downlink in its slot (at the gDef grant): listen for it now.
+    // A deferred TXdoneCallback after the rate's worst-case ToA (65 ms at M150) would miss it.
+    MlinkTxSkipped();
+    busyTransmitting = false;
+    Radio.RXnb();
+    TelemetryRcvPhase = ttrpExpectingTelem;
+    return;
+  }
+#endif
   if (transmittingRadio == SX12XX_Radio_NONE)
   {
     // No packet will be sent due to LBT.
@@ -1269,7 +1299,7 @@ void ICACHE_RAM_ATTR SendRCdataToRF()
           return;
         }
         if (mr == MLINK_MR_REDUNDANCY)
-          transmittingRadio = SX12XX_Radio_All; // the same packet on both frequencies
+          transmittingRadio = mlinkClear; // the same packet on both frequencies (the clear ones, with LBT)
         else if (isDualRadio() && transmittingRadio == SX12XX_Radio_All)
           transmittingRadio = Radio.GetStrongestReceivingRadio(); // off: one PA, the one the RX hears best
       }
@@ -1376,6 +1406,13 @@ void ICACHE_RAM_ATTR timerCallback()
       }
       else
         Radio.SetFrequencyReg(FHSSgetNextFreq(), SX12XX_Radio_All, false);
+      if (LbtIsEnabled)
+      {
+        // the CCA needs the radios listening on the new channel for the RSSI settle time (100..480 us by SF, the
+        // check waits out the rest). Without this it read the old channel, or none.
+        Radio.RXnb();
+        LbtCcaTimerStart();
+      }
     }
     TelemetryRcvPhase = ttrpTransmitting;
     SendRCdataToRF();
@@ -1470,9 +1507,13 @@ static void ChangeRadioParams()
   ResetPower(); // Call before SetRFLinkRate(). The LR1121 Radio lib can now set the correct output power in Config().
 #if defined(MLINK)
   MlinkMrRequest(txMultiRadioMode());
-  // MLINK: a config change (power, multi-radio, model) leaves the rung alone, auto-rate owns it
+  // MLINK: a config change (power, multi-radio, model) leaves the rung alone, auto-rate owns it. LBT still follows
+  // the power (on above 10 mW).
   if (OtaIsMlink && config.GetLinkMode() == TX_MAVLINK_MODE)
+  {
+    LbtEnableIfRequired();
     return;
+  }
 #endif
   SetRFLinkRate(txConfiguredRate());
   LbtEnableIfRequired();
@@ -2378,6 +2419,17 @@ void loop()
 
   CheckReadyToSend();
   CheckConfigChangePending();
+#if defined(MLINK) && defined(Regulatory_Domain_EU_CE_2400)
+  {
+    // MLINK switches rate in the timer ISR; the LBT's RSSI settle time depends on the SF, so follow it from here
+    static uint8_t lbtRate = 0xFF;
+    if (OtaIsMlink && ExpressLRS_currAirRate_Modparams->index != lbtRate)
+    {
+      lbtRate = ExpressLRS_currAirRate_Modparams->index;
+      LbtEnableIfRequired();
+    }
+  }
+#endif
   DynamicPower_Update(now);
   VtxPitmodeSwitchUpdate();
 
