@@ -528,13 +528,17 @@ void ICACHE_RAM_ATTR SX1280Driver::TXnbISR()
 void ICACHE_RAM_ATTR SX1280Driver::TXnb(uint8_t * data, bool sendGeminiBuffer, uint8_t * dataGemini, SX12XX_Radio_Number_t radioNumber)
 {
     transmittingRadio = radioNumber;
+#if defined(BENCH_STATS)
     benchTxCalls++;
     benchTxFromMode[currOpmode & 7]++;
+#endif
 
     //catch TX timeout
     if (currOpmode == SX1280_MODE_TX)
     {
+#if defined(BENCH_STATS)
         benchTxTimeout++;
+#endif
         DBGLN("Timeout!");
         SetMode(fallBackMode, SX12XX_Radio_All);
         ClearIrqStatus(SX1280_IRQ_RADIO_ALL, SX12XX_Radio_All);

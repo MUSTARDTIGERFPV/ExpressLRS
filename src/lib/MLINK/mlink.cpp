@@ -788,7 +788,7 @@ void MlinkEndpoint::ingress(const uint8_t *d, uint32_t n, uint32_t now)
         uint8_t rel;
         uint32_t key;
         st.framesIn++;
-#if !defined(ARDUINO) || defined(BENCH_STATS)
+#if MLINK_LOCAL_CMDS
         // bench: COMMAND_LONG 31010..31013 to component 68 (rate pin, injected loss, burst source, multi-radio)
         if (f[0] == 0xFD && f[7] == 76 && f[8] == 0 && f[9] == 0 && f[1] >= 32 && f[10 + 31] == 68)
         {

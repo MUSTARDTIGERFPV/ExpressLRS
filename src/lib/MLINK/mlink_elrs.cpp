@@ -474,6 +474,9 @@ static volatile uint8_t injLossPct = 0;
 static uint32_t injRng = 0x12345678;
 bool ICACHE_RAM_ATTR MlinkInjectLoss()
 {
+#if !MLINK_LOCAL_CMDS
+    return false;
+#else
     if (mlinkEp && mlinkEp->localLossCmd >= 0)
     {
         injLossPct = (uint8_t)mlinkEp->localLossCmd;
@@ -483,6 +486,7 @@ bool ICACHE_RAM_ATTR MlinkInjectLoss()
         return false;
     injRng ^= injRng << 13; injRng ^= injRng >> 17; injRng ^= injRng << 5; // xorshift32, no float in ISRs
     return (injRng % 100) < injLossPct;
+#endif
 }
 uint8_t MlinkInjectedLossPct() { return injLossPct; }
 
@@ -539,12 +543,14 @@ void MlinkBenchBurstArm(uint8_t len)
     Radio.BenchSetPower(BURST_RADIO == SX12XX_Radio_1 ? SX12XX_Radio_2 : SX12XX_Radio_1, MLINK_BENCH_LINK_RAW);
     Radio.BenchSetPower(BURST_RADIO, 31);
 #endif
+#if MLINK_LOCAL_CMDS
     if (mlinkEp && mlinkEp->localBurstPct >= 0)
     {
         burstUs = mlinkEp->localBurstUs;
         burstPct = mlinkEp->localBurstPct;
         mlinkEp->localBurstPct = -1;
     }
+#endif
     if (!burstUs || !burstPct)
         return;
     if (!tOn)
@@ -586,8 +592,12 @@ int16_t MlinkTakeLocalRateCmd()
     if (!mlinkEp)
         return -2;
     MLINK_LOCK();
+#if MLINK_LOCAL_CMDS
     int16_t c = mlinkEp->localRateCmd;
     mlinkEp->localRateCmd = -2;
+#else
+    int16_t c = -2;
+#endif
     MLINK_UNLOCK();
     return c;
 }
@@ -693,11 +703,13 @@ uint8_t ICACHE_RAM_ATTR MlinkBuildUplink(uint8_t *pkt, const uint8_t *rcBlock, u
     if (!mlinkEp)
         return 0;
     memcpy(pkt, rcBlock, 11);
+#if MLINK_LOCAL_CMDS
     if (mlinkEp->localMrCmd >= 0)
     {
         mrReq = (uint8_t)mlinkEp->localMrCmd;
         mlinkEp->localMrCmd = -1;
     }
+#endif
     const uint8_t mr = MlinkMrMode();
     const bool speed = mr == MLINK_MR_SPEED && pktB;
     MLINK_LOCK();

@@ -14,7 +14,9 @@
 class SX1280Driver: public SX12xxDriverCommon
 {
 public:
-    volatile uint32_t benchTxTimeout = 0, benchTxCalls = 0, benchTxFromMode[8] = {}; // bench
+#if defined(BENCH_STATS)
+    volatile uint32_t benchTxTimeout = 0, benchTxCalls = 0, benchTxFromMode[8] = {};
+#endif
     static SX1280Driver *instance;
 
     ////////////////Configuration Functions/////////////
