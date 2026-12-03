@@ -73,9 +73,18 @@ int main(int argc, char **argv)
     const bool fwMode = mode.find("fw") != std::string::npos, reboot = mode.find("reboot") != std::string::npos;
     // "speed": multi-radio speed mode, two packets (A, B) per slot each way
     const bool speed = mode.find("speed") != std::string::npos;
+    // "sess": per-boot session bytes on both ends (as the firmware runs); with "reboot" the restarted air end draws a
+    // new session, or with "same" the old one again (the 1-in-255 case). The reliable lanes must then recover on
+    // their own: nothing stalls and nothing corrupt comes out of either end.
+    const bool sess = mode.find("sess") != std::string::npos, sameSess = mode.find("same") != std::string::npos;
     std::mt19937 rng(seed);
     std::uniform_real_distribution<double> u(0, 1);
     static MlinkEndpoint gnd(true), air(false);
+    if (sess)
+    {
+        gnd.setSession(0x11);
+        air.setSession(0x22);
+    }
     if (mode == "var")
     {
         gnd.pol.segMax = 40 - gnd.headerLen() - 2; // smallest uplink 40 B
@@ -85,14 +94,22 @@ int main(int argc, char **argv)
     size_t ai = 0, gi = 0;
     uint8_t pkt[300], buf[4096];
     uint32_t lastChange = 0; size_t lastTotal = 0; uint32_t lastRel = 0, lastRelChange = 0;
+    size_t rebootAirOut = 0, rebootGndOut = 0;
     for (uint32_t frame = 1; frame < 400000; frame++)
     {
         uint32_t now = frame * 30;
-        if (reboot && frame == 3000)
+        if (reboot && frame == (getenv("REBOOT_AT") ? (uint32_t)atoi(getenv("REBOOT_AT")) : (sess ? 600u : 3000u)))
         {
             air.~MlinkEndpoint();
-            memset((void *)&air, 0, sizeof(air));
+            // volatile: GCC drops a plain memset before placement new as a dead store (lifetime DSE), and the
+            // "rebooted" endpoint then kept the old window (the firmware gets zeroed memory from calloc)
+            for (volatile uint8_t *z = (volatile uint8_t *)(void *)&air, *e = z + sizeof(air); z < e; z++)
+                *z = 0;
             new (&air) MlinkEndpoint(false);
+            if (sess)
+                air.setSession(sameSess ? 0x22 : 0x33);
+            rebootAirOut = airOut.size();
+            rebootGndOut = gndOut.size();
         }
         // feed ~60 B/frame each way (2 kB/s) so the link is saturated but the reliable queues are not overrun
         size_t k = std::min<size_t>(60, airIn.size() - ai);
@@ -172,6 +189,32 @@ int main(int argc, char **argv)
                    gnd.st.segSent, gnd.st.segRetx, gnd.st.segDupRx, gnd.st.relBytesIn, gnd.st.relBytesOut);
             return 1;
         }
+    }
+    if (reboot && sess)
+    {
+        // after the restart: the reliable frames each end delivers must be ones the other end sent, in order and
+        // without repeats (a lane that mixed old-session bytes in produces frames nobody sent, or loses framing)
+        auto check = [&](const std::vector<uint8_t> &in, const std::vector<uint8_t> &out, size_t from, const char *dir) {
+            std::vector<Frame> sent, got;
+            frames(in, sent, true);
+            frames(std::vector<uint8_t>(out.begin() + from, out.end()), got, true);
+            size_t j = 0, unknown = 0;
+            for (auto &g : got)
+            {
+                size_t k = j;
+                while (k < sent.size() && !(sent[k].msgid == g.msgid && sent[k].payload == g.payload)) k++;
+                if (k == sent.size()) unknown++;
+                else j = k + 1;
+            }
+            printf("  %s after reboot: %zu reliable frames, %zu not in order / never sent\n", dir, got.size(), unknown);
+            return unknown == 0 ? got.size() : (size_t)-1;
+        };
+        // the ground capture carries only a handful of reliable frames: require real traffic air->gnd only
+        const size_t ag = check(airIn, gndOut, rebootGndOut, "air->gnd"), ga = check(gndIn, airOut, rebootAirOut, "gnd->air");
+        bool okr = ag != (size_t)-1 && ga != (size_t)-1 && ag > 100 && gnd.st.relFlush == 0;
+        printf("%s sess reboot%s loss %.2f seed %u: gnd sessResets %u, air flush %u gnd flush %u\n", okr ? "OK" : "FAIL",
+               sameSess ? " same" : "", loss, seed, gnd.sessResets, air.st.relFlush, gnd.st.relFlush);
+        return okr ? 0 : 1;
     }
     if (reboot)
     {
