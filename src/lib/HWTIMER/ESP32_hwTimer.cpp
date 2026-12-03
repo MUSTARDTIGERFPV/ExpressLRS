@@ -13,6 +13,9 @@ volatile int32_t hwTimer::PhaseShift = 0;
 volatile int32_t hwTimer::FreqOffset = 0;
 volatile uint32_t hwTimer::TickOffsetNext = 0;
 static uint32_t tickOffsetCur = 0; // ticks from this frame's tock to its tick; 0 = half interval
+#if !defined(TARGET_TX)
+static int32_t alarmCarry = 0; // RX: ticks the alarm floor cut off, owed by the next alarm
+#endif
 
 // Internal implementation specific variables
 static hw_timer_t *timer = NULL;
@@ -59,6 +62,7 @@ void ICACHE_RAM_ATTR hwTimer::resume()
         // We want the timer to fire tock() ASAP after enabling
         // tock() should always be the first event to maintain consistency
         isTick = false;
+        alarmCarry = 0;
         // When using EDGE triggered timer, enabling the timer causes an edge so the interrupt
         // is fired immediately
         // Unlike the 8266 timer, the ESP32 timer can be started without delay.
@@ -92,6 +96,24 @@ void ICACHE_RAM_ATTR hwTimer::phaseShift(int32_t newPhaseShift)
     PhaseShift = constrain(newPhaseShiftTicks, minTicks, maxTicks);
 }
 
+#if !defined(TARGET_TX)
+// An MLINK tick can sit as little as 1 ms after the tock, while a phase shift can pull up to a quarter frame (37 ms at
+// M150): the sum must not go negative, or as an unsigned alarm it arms the timer ~14 minutes out. What the floor cuts
+// off is carried into the next alarm (alarmCarry), so a large shift still lands in full.
+static inline uint32_t ICACHE_RAM_ATTR alarmTicks(int32_t ticks)
+{
+    const int32_t minTicks = 100 * HWTIMER_TICKS_PER_US;
+    ticks += alarmCarry;
+    alarmCarry = 0;
+    if (ticks < minTicks)
+    {
+        alarmCarry = ticks - minTicks;
+        return minTicks;
+    }
+    return (uint32_t)ticks;
+}
+#endif
+
 void ICACHE_RAM_ATTR hwTimer::callback(void)
 {
     if (running)
@@ -103,16 +125,16 @@ void ICACHE_RAM_ATTR hwTimer::callback(void)
         if (hwTimer::isTick)
         {
             // tick -> next tock: the rest of the interval
-            uint32_t toTock = tickOffsetCur ? (HWtimerInterval - tickOffsetCur) : (HWtimerInterval >> 1);
-            timerAlarmWrite(timer, toTock + FreqOffset, true);
+            int32_t toTock = (int32_t)(tickOffsetCur ? (HWtimerInterval - tickOffsetCur) : (HWtimerInterval >> 1));
+            timerAlarmWrite(timer, alarmTicks(toTock + FreqOffset), true);
             hwTimer::callbackTick();
         }
         else
         {
             // tock -> tick: mid-interval, or where the frame plan put it
             tickOffsetCur = (TickOffsetNext && TickOffsetNext < HWtimerInterval) ? TickOffsetNext : 0;
-            uint32_t toTick = tickOffsetCur ? tickOffsetCur : (HWtimerInterval >> 1);
-            timerAlarmWrite(timer, toTick + FreqOffset + PhaseShift, true);
+            int32_t toTick = (int32_t)(tickOffsetCur ? tickOffsetCur : (HWtimerInterval >> 1));
+            timerAlarmWrite(timer, alarmTicks(toTick + FreqOffset + PhaseShift), true);
             PhaseShift = 0;
             hwTimer::callbackTock();
         }

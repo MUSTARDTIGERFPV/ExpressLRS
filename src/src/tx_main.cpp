@@ -349,6 +349,9 @@ static bool ICACHE_RAM_ATTR ProcessDownlinkPacket(SX12xxDriverCommon::rx_status 
     // marks which radio(s) got this packet: without it GetLastPacketStats() reads no radio and RSSI stays 0
     // (which also blinded the auto-rate policy: a faster rate never looked viable)
     Radio.CheckForSecondPacket();
+    // hardware CRC is off: a second radio's packet only counts (RSSI 2, strongest radio) if our CRC passes
+    if (Radio.hasSecondRadioGotData && !MlinkCrcOk(Radio.RXdataBufferSecond, Radio.RXdataLengthSecond))
+      Radio.hasSecondRadioGotData = false;
     Radio.GetLastPacketStats();
     linkStats.downlink_SNR = SNR_DESCALE(Radio.LastPacketSNRRaw);
     linkStats.downlink_RSSI_1 = Radio.LastPacketRSSI;
@@ -739,7 +742,9 @@ static int mlinkPwrHeadroomDb()
 #endif
   if (!config.GetDynamicPower())
     return 0;
-  const uint8_t cfg = config.GetPower(), cur = POWERMGNT::currPower();
+  // the configured power can sit above what this hardware may run (setPower clamps it): that is no headroom, or
+  // every weak spell asks for a raise that changes nothing and auto-rate never steps down
+  const uint8_t cfg = std::min<uint8_t>(config.GetPower(), POWERMGNT::getMaxPower()), cur = POWERMGNT::currPower();
   return cfg > cur ? mlinkPwrDbm(cfg) - mlinkPwrDbm(cur) : 0;
 }
 static uint32_t mlinkPwrSettleMs()
@@ -2304,9 +2309,10 @@ void loop()
       // rendezvous: until MLINK_GRACE_MS after the last downlink the TX stays on its rung (the RX keeps hopping there
       // just as long), then both meet on the most robust rung, the TX from boot too. The RX never searches.
       // A pinned rate is re-applied by mlinkAutoRate once connected.
+      // lastDl first: the radio ISR writes it, and a stamp newer than nowMs would wrap nowMs - lastDl to ~49 days
+      const uint32_t lastDl = LastTLMpacketRecv_Ms;
       const uint32_t nowMs = millis();
       const uint8_t meet = mlinkRendezvousRate();
-      const uint32_t lastDl = LastTLMpacketRecv_Ms;
       static uint32_t rdvArmMs = 0;
       if (OtaIsMlink && connectionState == disconnected && ExpressLRS_currAirRate_Modparams->index != meet &&
           (lastDl == 0 || nowMs - lastDl > MLINK_GRACE_MS))

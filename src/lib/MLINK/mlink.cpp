@@ -195,10 +195,15 @@ uint16_t MlinkEgress::decode(const uint8_t *r, uint16_t avail, uint8_t *f, uint1
         sys = r[p++];
         comp = r[p++];
     }
-    else
+    else if (pc < sizeof(PAIRS) / sizeof(PAIRS[0]))
     {
         sys = PAIRS[pc][0];
         comp = PAIRS[pc][1];
+    }
+    else
+    {
+        flen = 0; // corrupt record (no encoder emits this pair code): drop it, keep the lane moving
+        return rl;
     }
     uint8_t plen = r[p++];
     f[0] = 0xFD;
@@ -377,9 +382,12 @@ void MlinkRelRx::reset()
     outLo.drop(outLo.size());
 }
 
-void MlinkEndpoint::onPeerSession(uint8_t s, uint8_t echo)
+void MlinkEndpoint::onPeerSession(uint8_t s, uint8_t echo, bool peerAcked)
 {
-    if (s != peerSess)
+    // A restarted peer picks a new random session, but 1 in 255 times the same one: then the tell is that it no
+    // longer echoes ours, after having done so.
+    const bool sameSessRestart = s == peerSess && peerKnewUs && echo == 0;
+    if (s != peerSess || sameSessRestart)
     {
         if (peerSess)
         {
@@ -391,10 +399,20 @@ void MlinkEndpoint::onPeerSession(uint8_t s, uint8_t echo)
             sessResets++;
         }
         peerSess = s;
+        peerKnewUs = false;
+        if (mySess)
+            sessAcked = false; // announce ours again until the (restarted) peer echoes it
     }
     if (echo == mySess)
+    {
         sessAcked = true;
-    sessReply = 3; // the peer still announces: echo its session in our next few packets
+        peerKnewUs = mySess != 0;
+    }
+    // the peer still announces (its session was not echoed back yet): echo it in our next few packets. An answer
+    // from a peer that is already acked needs none: replying to replies kept both ends announcing forever, and an RX
+    // that heard the TX's session first could no longer tell the TX that it had restarted with the same session.
+    if (!peerAcked)
+        sessReply = 3;
 }
 
 void MlinkRelRx::drain(MlinkStats &st)
@@ -854,7 +872,7 @@ uint16_t MlinkEndpoint::buildPacket(uint8_t *pkt, uint16_t maxLen, uint32_t now,
     pkt[h++] = bm & 0xFF;
     pkt[h++] = bm >> 8;
     if (!ground)
-        pkt[h++] = mlinkBacklogEncode(backlogBytes());
+        pkt[h++] = mlinkBacklogEncode(backlogBytes() + sessChunkLen()); // a pending session chunk needs a grant too
     if (maxLen < h + 2)
         return h + 2; // header only; caller sized it
     uint16_t body = maxLen - h - 2, w = 0;
@@ -880,7 +898,7 @@ uint16_t MlinkEndpoint::buildPacket(uint8_t *pkt, uint16_t maxLen, uint32_t now,
     }
     if (mySess && (!sessAcked || sessReply) && body >= w + 3u)
     {
-        b[w++] = MLINK_CHUNK_SESS;
+        b[w++] = sessAcked ? MLINK_CHUNK_SESS_ECHO : MLINK_CHUNK_SESS;
         b[w++] = mySess;
         b[w++] = peerSess;
         if (sessReply)
@@ -945,6 +963,15 @@ void MlinkEndpoint::deliverLane(MlinkRing<MLINK_REL_RX_BUF> &ring)
             continue;
         }
         uint16_t fl = 0;
+        // A raw MAVLink 1/2 record is at most 3 + 280 bytes. A longer length, or a full scratch buffer that still
+        // holds no complete record, can only be a lane that lost its framing (it would block the lane for good):
+        // flush it, the MAVLink side resyncs on the next record.
+        if ((n >= 3 && tmp[0] == 0xFE && (tmp[1] | (tmp[2] << 8)) > 280) || (n >= sizeof(scrA) && !mlinkRecordLen(tmp, n)))
+        {
+            ring.drop(ring.size());
+            st.relFlush++;
+            return;
+        }
         uint16_t used = eg.decode(tmp, n, f, fl);
         if (!used)
             return;
@@ -1024,7 +1051,6 @@ void MlinkEndpoint::onPacket(const uint8_t *pkt, uint16_t len, uint32_t now, uin
         peerBacklog = mlinkBacklogDecode(pkt[h++]);
     st.dbgRxCum = cum;
     st.dbgRxBm = bm;
-    relTx.onAck(cum, bm, txStamp);
     st.pktRx++;
     uint16_t end = len - 2, i = h;
     while (i < end)
@@ -1044,11 +1070,11 @@ void MlinkEndpoint::onPacket(const uint8_t *pkt, uint16_t len, uint32_t now, uin
             i += 2 + cl;
             continue;
         }
-        if (c == MLINK_CHUNK_SESS)
+        if (c == MLINK_CHUNK_SESS || c == MLINK_CHUNK_SESS_ECHO)
         {
             if (i + 3 > end)
                 break;
-            onPeerSession(pkt[i + 1], pkt[i + 2]);
+            onPeerSession(pkt[i + 1], pkt[i + 2], c == MLINK_CHUNK_SESS_ECHO);
             i += 3;
             continue;
         }
@@ -1057,7 +1083,8 @@ void MlinkEndpoint::onPacket(const uint8_t *pkt, uint16_t len, uint32_t now, uin
             uint8_t sl = pkt[i + 1];
             if (i + 2 + sl > end)
                 break;
-            relRx.onSegment(c & 0x3F, kind == MLINK_CHUNK_SEG_LO, pkt + i + 2, sl, st);
+            if (!sessGated())
+                relRx.onSegment(c & 0x3F, kind == MLINK_CHUNK_SEG_LO, pkt + i + 2, sl, st);
             i += 2 + sl;
         }
         else if (kind == MLINK_CHUNK_STREAM)
@@ -1077,6 +1104,12 @@ void MlinkEndpoint::onPacket(const uint8_t *pkt, uint16_t len, uint32_t now, uin
         else
             break;
     }
+    // Acks last: a session chunk above may have just reset our sender (a restarted peer acks nothing of the old
+    // session), and until we know the peer's session its acks may describe a sender state that no longer exists.
+    if (!sessGated())
+        relTx.onAck(cum, bm, txStamp);
+    else
+        st.sessGatedPkts++;
     deliverRel();
 }
 

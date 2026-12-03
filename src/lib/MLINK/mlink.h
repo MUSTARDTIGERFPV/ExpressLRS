@@ -53,6 +53,7 @@
 #define MLINK_CHUNK_SEG_LO 0xC0 // | seq(6): segment carrying bulk-lane bytes
 #define MLINK_CHUNK_CTRL 0x01   // then len(1), payload: link control for the glue (e.g. rate switch), first in a packet
 #define MLINK_CHUNK_SESS 0x02   // then mySession(1), echo of the peer's session(1): see MlinkEndpoint::setSession
+#define MLINK_CHUNK_SESS_ECHO 0x03 // same, from an end whose own session is already echoed: answers need no answer
 
 struct MlinkStats
 {
@@ -65,6 +66,7 @@ struct MlinkStats
     uint16_t strSlotsHi, strRecHi;      // most stream slots ever in use at once; longest stream record
     uint64_t strAgeSumMs;               // sum of queue age of sent stream records
     uint32_t strDelta, strFull, deltaMiss, strBytes, strRawBytes, deltaResets, segDupSent;
+    uint32_t relFlush, sessGatedPkts; // reliable lane flushed (undecodable head record); packets held by the session gate
     uint32_t dbgMissInfo; uint32_t dbgAckBits, dbgFullRx, dbgDeltaRx; // last miss: slot<<24|ver<<20|back<<16|ring vers (4x4 bits, 0xF=empty)
     uint8_t dbgTxCum, dbgRxCum, dbgNextSeq; uint16_t dbgRxBm;  // last ack sent / received, sender next seq // delta coding: chunks, misses, bytes on air vs full
 };
@@ -446,6 +448,8 @@ public:
     bool sendCrsf(const uint8_t *frame, uint8_t len);
     uint8_t recvCrsf(uint8_t *out, uint8_t max);
     uint8_t sessMine() const { return mySess; }
+    // bytes the next packet's session chunk needs (the uplink is sized to its backlog: an idle TX must still answer)
+    uint8_t sessChunkLen() const { return (mySess && (!sessAcked || sessReply)) ? 3 : 0; }
     uint8_t sessPeer() const { return peerSess; }
     bool sessIsAcked() const { return sessAcked; }
     uint8_t lastTxbuf = 100;
@@ -463,7 +467,10 @@ private:
     bool rxSinceTx = false;
     uint8_t mySess = 0, peerSess = 0, sessReply = 0;
     bool sessAcked = true;
-    void onPeerSession(uint8_t s, uint8_t echo);
+    bool peerKnewUs = false; // the peer echoed our session at least once (an echo of 0 after that = it restarted)
+    // sessions in use but the peer's still unknown: its segments and acks may belong to a session that is gone
+    bool sessGated() const { return mySess && !peerSess; }
+    void onPeerSession(uint8_t s, uint8_t echo, bool peerAcked);
     uint32_t lastMissSeen = 0;
     bool deltaResetReq = false; // we missed a delta: ask the peer to resend full copies (bit 6 of the ack byte)
     bool flowClosed = false;
