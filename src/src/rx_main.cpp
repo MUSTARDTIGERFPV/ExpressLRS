@@ -845,6 +845,11 @@ static void ICACHE_RAM_ATTR MlinkSendDownlinkFromTick()
 #endif
         if (config.GetForceTlmOff())
             r = SX12XX_Radio_NONE;
+        // LBT (EU CE): the radios have listened on this frame's channel since the tock (at least 1 ms), so their RSSI
+        // is valid now. A busy radio sits this frame out: the ARQ resends, the TX counts a lost downlink.
+        SX12XX_Radio_Number_t lbtClear = SX12XX_Radio_NONE;
+        if (r != SX12XX_Radio_NONE)
+            lbtClear = LbtChannelIsClear(isDualRadio() ? SX12XX_Radio_All : SX12XX_Radio_1);
 #if defined(BENCH_STATS)
         benchTkN[miss]++; benchTkSum[miss] += dt;
         if (dt < benchTkMin[miss]) benchTkMin[miss] = dt;
@@ -863,7 +868,7 @@ static void ICACHE_RAM_ATTR MlinkSendDownlinkFromTick()
         {
             Radio.TxLen = mlen;
             Radio.TxCr = MlinkPktCr();
-            if (r != SX12XX_Radio_NONE && hasB)
+            if (r != SX12XX_Radio_NONE && hasB && lbtClear == SX12XX_Radio_All)
             {
                 // speed: A on whichever radio holds the primary frequency this hop, B on the other
                 if (mlinkPrimaryRadio() == SX12XX_Radio_1)
@@ -871,10 +876,16 @@ static void ICACHE_RAM_ATTR MlinkSendDownlinkFromTick()
                 else
                     Radio.TXnb(mpktB, true, mpkt, SX12XX_Radio_All);
             }
+            else if (r != SX12XX_Radio_NONE && hasB)
+            {
+                // speed with one frequency busy: A alone, if its frequency is clear (B waits for the ARQ)
+                const SX12XX_Radio_Number_t p = mlinkPrimaryRadio();
+                Radio.TXnb(mpkt, false, mpkt, (lbtClear & p) ? p : SX12XX_Radio_NONE);
+            }
             else if (r != SX12XX_Radio_NONE && mr == MLINK_MR_REDUNDANCY && geminiMode)
-                Radio.TXnb(mpkt, false, mpkt, SX12XX_Radio_All); // redundancy: the same packet on both frequencies
+                Radio.TXnb(mpkt, false, mpkt, lbtClear); // redundancy: the same packet on both frequencies (the clear ones)
             else
-                Radio.TXnb(mpkt, false, mpkt, r);
+                Radio.TXnb(mpkt, false, mpkt, (r & lbtClear) ? r : SX12XX_Radio_NONE);
         }
     }
     // a rate switch announced for the next frame: from the next alarm on the frame has the new length, the tables are

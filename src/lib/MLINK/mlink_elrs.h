@@ -48,6 +48,8 @@ uint32_t MlinkBenchBurstUs();
 uint8_t MlinkInjectedLossPct();
 // frame mode: TX pads a SYNC to this length (and plans the next frame with the default grant)
 uint8_t MlinkSyncPadLen();
+// TX: the last uplink was a SYNC (its downlink's ack bit carries no feedback about our MLINK packets)
+bool MlinkLastUplinkWasSync();
 // RX: PFD slack for a received uplink of rxLen bytes (tock lands just before the next uplink)
 int32_t MlinkPfdSlackUs(uint8_t rxLen, bool plain);
 // RX: at the tick, after sending the downlink: grant + tick offset (us after the tock) of the next frame
