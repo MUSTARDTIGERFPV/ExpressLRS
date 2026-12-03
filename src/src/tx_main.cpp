@@ -361,8 +361,11 @@ static bool ICACHE_RAM_ATTR ProcessDownlinkPacket(SX12xxDriverCommon::rx_status 
     mlinkBenchApplyPath(((OTA_LinkStats_s *)(pkt + 1))->SNR);
 #endif
     mlinkSlotsGot |= (pkt[0] & 0x10) ? 2 : 1;
+    // after a SYNC frame the RX's "got your last" bit says nothing about our MLINK uplinks (the RX does not feed a
+    // SYNC to the endpoint): keep that downlink out of the auto-rate ack counts, like the per-packet CR feedback
+    const bool afterSync = MlinkLastUplinkWasSync();
     MlinkOnPacket(pkt, len);
-    if (!(pkt[0] & 0x10))
+    if (!(pkt[0] & 0x10) && !afterSync)
     {
       mlinkDlA++;
       if (mlinkEp && mlinkEp->peerGotLast)
@@ -1119,8 +1122,11 @@ void ICACHE_RAM_ATTR SendRCdataToRF()
 
   uint8_t NonceFHSSresult = OtaNonce % ExpressLRS_currAirRate_Modparams->FHSShopInterval;
 
-  // Sync spam only happens on slot 1 and 2 and can't be disabled
-  if ((syncSpamCounter || (syncSpamCounterAfterRateChange && FHSSonSyncChannel())) && (NonceFHSSresult == 1 || NonceFHSSresult == 2))
+  // Sync spam only happens on slot 1 and 2 and can't be disabled. MLINK hops every frame (FHSShopInterval 1, so the
+  // slot is always 0): there every frame is a sync spam slot, or a model match / switch mode change never got its
+  // SYNCs out and waited for the regular ones on the sync channel (one pass per FHSS cycle, 12 s at M150).
+  const bool syncSpamSlot = NonceFHSSresult == 1 || NonceFHSSresult == 2 || ExpressLRS_currAirRate_Modparams->FHSShopInterval == 1;
+  if ((syncSpamCounter || (syncSpamCounterAfterRateChange && FHSSonSyncChannel())) && syncSpamSlot)
   {
     otaPkt.std.type = PACKET_TYPE_SYNC;
     GenerateSyncPacketData(OtaIsFullRes ? &otaPkt.full.sync.sync : &otaPkt.std.sync);
@@ -1273,7 +1279,7 @@ void ICACHE_RAM_ATTR SendRCdataToRF()
     }
     if (OtaIsMlink)
     {
-      // SYNC (standard OTA8 layout + CRC in the first 13 bytes), zero-padded to the max length
+      // SYNC (standard OTA8 layout + CRC in the first 13 bytes), zero-padded to the uplink window (see MlinkSyncPadLen)
       memset(mlinkPkt, 0, sizeof(mlinkPkt));
       memcpy(mlinkPkt, &otaPkt, OTA8_PACKET_SIZE);
       Radio.TxLen = MlinkSyncPadLen(); // fits this frame's uplink window

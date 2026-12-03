@@ -395,11 +395,18 @@ void MlinkCancelSwitch()
     MLINK_UNLOCK();
 }
 
-uint8_t MlinkSyncPadLen()
+static volatile bool txLastSync = false;
+bool ICACHE_RAM_ATTR MlinkLastUplinkWasSync() { return txLastSync; }
+
+uint8_t ICACHE_RAM_ATTR MlinkSyncPadLen()
 {
-    // a SYNC carries no announcement: the RX will use gDef next frame, so must we
-    uint8_t l = cur->upMaxFor[txCurGrant];
+    // a SYNC carries no announcement: the RX will use gDef next frame, so must we. Padded to the frame's uplink
+    // window on purpose: a 14 B SYNC (2026-12-02 bench, AX12 -> SuperP) left the RX tentative at LQ ~5 for minutes,
+    // it never locked. The RX's acquisition depends on the SYNC's length (the phase error after a SYNC is the frame
+    // minus its ToA); shortening it needs that reworked first.
+    const uint8_t l = cur->upMaxFor[txCurGrant];
     txCurGrant = cur->gDef;
+    txLastSync = true;
     return l < 14 ? 14 : l;
 }
 
@@ -699,6 +706,7 @@ uint8_t ICACHE_RAM_ATTR MlinkBuildUplink(uint8_t *pkt, const uint8_t *rcBlock, u
         room = (uint16_t)upNext;
     uint16_t len = mlinkEp->buildPacket(pkt, room, millis(), gNext);
     pcrLastPlain = plain;
+    txLastSync = false;
     // byte 0 is the OTA8 type + crcHigh; MLINK has its own CRC16, so crcHigh carries: bit 7 plain CR, bits 6..5
     // multi-radio mode, bit 4 slot B
     pkt[0] = (pkt[0] & 0x0F) | (plain ? 0x80 : 0) | (uint8_t)(mr << 5);
@@ -833,7 +841,10 @@ void ICACHE_RAM_ATTR MlinkOnPacket(const uint8_t *pkt, uint8_t len)
     mlinkEp->onPacket(pkt, len, now, slot);
     if (!slot)
     {
-        pcrFeedback(mlinkEp->peerGotLast, now);
+        // a downlink after our SYNC: its ack bit is about the SYNC (never fed to the RX endpoint), not our last
+        // MLINK packet, which the previous downlink already answered. Counting it again was a phantom loss.
+        if (!(mlinkEp->isGround() && txLastSync))
+            pcrFeedback(mlinkEp->peerGotLast, now);
         pcrAwait = false;
         pcrHeard = true;
     }
