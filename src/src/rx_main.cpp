@@ -356,6 +356,9 @@ static void ICACHE_RAM_ATTR mlinkApplyRadioRate(uint8_t idx)
 #endif
 #if defined(MLINK)
 static volatile int16_t mlinkRadioSwitchPending = -1; // RX: rate to put the radio on at the next tock
+// odd while the tock is moving the current and next rate together: the loop's forced-change test must not see the
+// two halves of a seamless switch and take it for a rate change
+static volatile uint32_t mlinkSwitchSeq = 0;
 #endif
 
 void SetRFLinkRate(uint8_t index, bool bindMode) // Set speed of RF link
@@ -585,7 +588,8 @@ bool ICACHE_RAM_ATTR HandleSendDataDl()
 #if defined(MLINK)
     if (OtaIsMlink)
     {
-        WORD_ALIGNED_ATTR uint8_t mpkt[RXBuffSize];
+        // static: this runs in the timer ISR (one caller, never reentered), keep 256 B off the ISR stack
+        static WORD_ALIGNED_ATTR uint8_t mpkt[RXBuffSize];
         OTA_LinkStats_s ls;
         LinkStatsToOta(&ls);
         const uint8_t mlen = MlinkBuildDownlink(mpkt, (uint8_t *)&ls);
@@ -823,14 +827,15 @@ static void ICACHE_RAM_ATTR MlinkSendDownlinkFromTick()
     // tick lands on top of the next uplink, which then starves the PFD of the packets it needs to lock
     if (connectionState == connected && teamraceHasModelMatch)
     {
-        WORD_ALIGNED_ATTR uint8_t mpkt[RXBuffSize];
+        // static: this runs in the timer ISR (one caller, never reentered), keep 256 B off the ISR stack
+        static WORD_ALIGNED_ATTR uint8_t mpkt[RXBuffSize];
         OTA_LinkStats_s ls;
         LinkStatsToOta(&ls);
 #if defined(BENCH_STATS)
         const int miss = (mlinkEp && !mlinkEp->gotSinceTx()) ? 1 : 0;
         const uint32_t dt = micros() - benchTockUs;
 #endif
-        WORD_ALIGNED_ATTR uint8_t mpktB[RXBuffSize];
+        static WORD_ALIGNED_ATTR uint8_t mpktB[RXBuffSize];
         bool hasB = false;
         const uint8_t mlen = MlinkBuildDownlink(mpkt, (uint8_t *)&ls, isDualRadio() ? mpktB : nullptr, &hasB);
         SX12XX_Radio_Number_t r = mlinkDownlinkRadio();
@@ -1040,8 +1045,10 @@ void ICACHE_RAM_ATTR HWtimerCallbackTock()
     {
         const uint8_t sw = (uint8_t)mlinkRadioSwitchPending;
         mlinkRadioSwitchPending = -1;
+        mlinkSwitchSeq++;
         mlinkApplyRadioRate(sw);
         ExpressLRS_nextAirRateIndex = sw; // the loop must not treat this as a forced rate change
+        mlinkSwitchSeq++;
         Radio.RXnb();
     }
 #endif
@@ -1091,9 +1098,20 @@ void LostConnection(bool resumeRx)
     {
         if (hwTimer::running)
         {
+#if defined(MLINK)
+            // time it just after the tock(), but never wait longer than a frame and a bit: a timer that stopped
+            // firing would otherwise hang the loop here until the watchdog resets us
+            const uint32_t spinStart = micros();
+            const uint32_t spinMaxUs = ExpressLRS_currAirRate_Modparams->interval + 5000;
+            while (micros() - PFDloop.getIntEventTime() > 250 && micros() - spinStart < spinMaxUs);
+#else
             while(micros() - PFDloop.getIntEventTime() > 250); // time it just after the tock()
+#endif
             hwTimer::stop();
         }
+#if defined(MLINK)
+        mlinkRadioSwitchPending = -1; // a switch armed at the last tick is void too (the timer is stopped now)
+#endif
         SetRFLinkRate(ExpressLRS_nextAirRateIndex, false); // also sets to initialFreq
         // If not resumRx, Radio will be left in SX127x_OPMODE_STANDBY / SX1280_MODE_STDBY_XOSC
         if (resumeRx)
@@ -1468,7 +1486,15 @@ bool ICACHE_RAM_ATTR ProcessRFPacket(SX12xxDriverCommon::rx_status const status)
     Radio.CheckForSecondPacket();
     if (Radio.hasSecondRadioGotData)
     {
-        if (!OtaValidatePacketCrc(otaPktPtrSecond))
+#if defined(MLINK)
+        // an MLINK packet has its own CRC (the OTA one always failed, so the second radio never counted: no RSSI 2,
+        // no strongest-radio choice for the downlink, no FEI from the other radio)
+        const bool secondOk = isMlinkPkt ? MlinkCrcOk(Radio.RXdataBufferSecond, Radio.RXdataLengthSecond)
+                                         : OtaValidatePacketCrc(otaPktPtrSecond);
+#else
+        const bool secondOk = OtaValidatePacketCrc(otaPktPtrSecond);
+#endif
+        if (!secondOk)
         {
             Radio.hasSecondRadioGotData = false;
         }
@@ -1477,7 +1503,6 @@ bool ICACHE_RAM_ATTR ProcessRFPacket(SX12xxDriverCommon::rx_status const status)
 #if defined(MLINK)
     if (isMlinkPkt)
     {
-        Radio.hasSecondRadioGotData = false;
         if ((Radio.RXdataBuffer[0] & 0x03) == PACKET_TYPE_RCDATA)
             ProcessRfPacket_RC(otaPktPtr); // bytes 0..10 are an OTA8 RC block
         mlinkSlotsGot |= (Radio.RXdataBuffer[0] & 0x10) ? 2 : 1;
@@ -2598,7 +2623,14 @@ void loop()
         return;
     }
 
-    if ((connectionState != disconnected) && (ExpressLRS_currAirRate_Modparams->index != ExpressLRS_nextAirRateIndex)) // forced change
+#if defined(MLINK)
+    const uint32_t swSeq = mlinkSwitchSeq;
+    bool forcedRateChange = !(swSeq & 1) && ExpressLRS_currAirRate_Modparams->index != ExpressLRS_nextAirRateIndex;
+    forcedRateChange = forcedRateChange && swSeq == mlinkSwitchSeq; // a seamless switch ran in between: not forced
+#else
+    const bool forcedRateChange = ExpressLRS_currAirRate_Modparams->index != ExpressLRS_nextAirRateIndex;
+#endif
+    if ((connectionState != disconnected) && forcedRateChange) // forced change
     {
         DBGLN("Req air rate change %u->%u", ExpressLRS_currAirRate_Modparams->index, ExpressLRS_nextAirRateIndex);
         BENCH_LOST(4);

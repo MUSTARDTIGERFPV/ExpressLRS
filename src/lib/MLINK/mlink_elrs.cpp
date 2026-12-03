@@ -669,7 +669,9 @@ uint8_t ICACHE_RAM_ATTR MlinkBuildUplink(uint8_t *pkt, const uint8_t *rcBlock, u
     // the airtime when the air side is busy too; the downlink gets the rest
     // a pending control chunk (rate switch announcement) needs room too: without it an idle uplink is sized to its
     // bare header and the announcement never goes out
-    uint32_t own = (txQuiet ? 0u : mlinkEp->backlogBytes()) + (mlinkEp->ctrlOutLen ? mlinkEp->ctrlOutLen + 2u : 0u);
+    // ... and so does a session chunk (an idle TX that never answered a restarted RX's session left it gated)
+    uint32_t own = (txQuiet ? 0u : mlinkEp->backlogBytes()) + (mlinkEp->ctrlOutLen ? mlinkEp->ctrlOutLen + 2u : 0u) +
+                   mlinkEp->sessChunkLen();
     const uint32_t peer = mlinkEp->peerBacklog;
     if (speed)
         own = (own + 1) / 2; // two packets per frame
