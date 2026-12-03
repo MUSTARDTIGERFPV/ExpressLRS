@@ -35,6 +35,14 @@
 #endif
 #define MLINK_STREAM_REC_MAX 96 // longer telemetry records go on the reliable lane
 #define MLINK_REL_TX_BUF 4096     // priority lane: commands, missions, STATUSTEXT
+// the GCS-side local commands (COMMAND_LONG 31010..31014 to component 68): rate pin, injected loss, burst source,
+// multi-radio mode, virtual path loss. Bench builds and the host tests only; a release build forwards them to the FC.
+#if !defined(ARDUINO) || defined(BENCH_STATS)
+#define MLINK_LOCAL_CMDS 1
+#else
+#define MLINK_LOCAL_CMDS 0
+#endif
+
 #ifndef MLINK_FLOW_HEADROOM
 #define MLINK_FLOW_HEADROOM 24576 // bulk-lane bytes kept free above the flow-gate close point (~0.5 s at 460800)
 #endif
@@ -420,6 +428,7 @@ public:
     // link control riding in packets: set ctrlOut/ctrlOutLen to send it in every packet until cleared; a received one
     // lands in ctrlIn/ctrlInLen with ctrlInNew set (the glue clears the flag)
     uint8_t ctrlOut[6], ctrlOutLen = 0;
+#if MLINK_LOCAL_CMDS
     // local command for this radio (not forwarded): COMMAND_LONG to component 68 (MAV_COMP_ID_TELEMETRY_RADIO) with
     // command 31010 (MAV_CMD_USER_1): param1 = MLINK rate index to pin, or -1 = automatic. -2 = none pending.
     volatile int16_t localRateCmd = -2;
@@ -435,6 +444,7 @@ public:
     // bench: command 31012 param1 = co-located burst length us, param2 = % of uplinks; -1 = none pending
     volatile int32_t localBurstUs = -1;
     volatile int8_t localBurstPct = -1;
+#endif
     uint8_t ctrlIn[6], ctrlInLen = 0;
     volatile bool ctrlInNew = false;
     // Session: a random nonzero byte per boot. Each end announces it (with an echo of the peer's) until the peer
