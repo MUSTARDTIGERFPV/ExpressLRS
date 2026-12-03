@@ -102,10 +102,8 @@ void SerialMavlink::sendQueuedData(uint32_t maxBytesToSend)
         // MLINK: the endpoint's flow gate paces RADIO_STATUS itself (ArduPilot integrates every report into its
         // stream slowdown, so 100 Hz reports would wind it up 100x faster than intended)
         MlinkFlowTick((uint8_t)((float)linkStats.uplink_Link_quality * 2.55), (uint8_t)linkStats.uplink_RSSI_1);
-        uint8_t mb[256];
-        uint16_t mn;
-        while ((mn = MlinkSerialOut(mb, sizeof(mb))) > 0)
-            _outputPort->write(mb, mn);
+        (void)maxBytesToSend; // the port's own free space is the bound (see MlinkSerialDrain)
+        MlinkSerialDrain(_outputPort);
         return;
     }
 #endif

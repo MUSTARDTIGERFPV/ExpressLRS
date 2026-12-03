@@ -2387,14 +2387,7 @@ void loop()
 #if defined(MLINK)
     if (OtaIsMlink && config.GetLinkMode() == TX_MAVLINK_MODE)
     {
-      uint8_t mb[256];
-      uint16_t mn;
-      while ((mn = MlinkSerialOut(mb, sizeof(mb))) > 0)
-      {
-        TxUSB->write(mb, mn);
-        if (TxUSB != BackpackOrLogStrm)
-          sendMAVLinkRawToBackpack(mb, mn);
-      }
+      MlinkSerialDrain(TxUSB, TxUSB != BackpackOrLogStrm ? sendMAVLinkRawToBackpack : nullptr);
       // the RX's own CRSF (Lua parameters, device info) arrives on MLINK's reliable lane
       uint8_t cf[CRSF_MAX_PACKET_LEN];
       uint8_t cn;

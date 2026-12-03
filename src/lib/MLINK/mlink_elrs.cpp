@@ -652,6 +652,35 @@ uint16_t MlinkSerialOut(uint8_t *d, uint16_t max)
     return n;
 }
 
+// A blocking write to a port that drains slowly or not at all (USB CDC with no host blocks 100 ms per write) held
+// loop() for up to ~1.6 s per 4 KB of egress. So move only what the port has room for. A port that takes nothing
+// for MLINK_STUCK_MS gets the egress dropped, which is what the timed-out blocking write did: holding it would back
+// up the reliable lane and the RX's CRSF (Lua) records queued on it behind the MAVLink.
+#define MLINK_STUCK_MS 250
+void MlinkSerialDrain(Print *port, void (*tap)(const uint8_t *, uint16_t))
+{
+    static uint32_t lastTookMs;
+    uint8_t mb[256];
+    const uint32_t now = millis();
+    int room = port->availableForWrite();
+    if (room <= 0)
+    {
+        if (now - lastTookMs > MLINK_STUCK_MS)
+            while (MlinkSerialOut(mb, sizeof(mb)) > 0)
+                ;
+        return;
+    }
+    lastTookMs = now;
+    uint16_t n;
+    while (room > 0 && (n = MlinkSerialOut(mb, room < (int)sizeof(mb) ? (uint16_t)room : sizeof(mb))) > 0)
+    {
+        port->write(mb, n);
+        if (tap)
+            tap(mb, n);
+        room -= n;
+    }
+}
+
 // TX: while nobody answers, send short uplinks (RC + header + control): a tentative RX that is still tens of ms
 // off locks on whole packets, and a long data uplink only ever reaches it cut off (CRC fail, no correction).
 static volatile bool txQuiet = false;

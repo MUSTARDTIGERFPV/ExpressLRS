@@ -36,6 +36,11 @@ class NullStream : public Stream
         return 0x01;
     }
 
+    int availableForWrite() override
+    {
+        return 1024;
+    }
+
     size_t write(const uint8_t *buffer, size_t size) override
     {
         UNUSED(buffer);
