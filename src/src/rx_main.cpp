@@ -341,10 +341,10 @@ static void mlinkPrepareAll(const expresslrs_mod_settings_s *ModParams)
         {
             const expresslrs_mod_settings_s *m = get_elrs_airRateConfig(i);
             const MlinkLoraParams p = mlinkLoraParams(m);
-            MlinkPrepareRate(i, p.sf, p.cr, m->PreambleLen, m->PayloadLength, m->interval, p.bwHz);
+            MlinkPrepareRate(i, m->enum_rate, p.sf, p.cr, m->PreambleLen, m->PayloadLength, m->interval, p.bwHz);
         }
     const MlinkLoraParams p = mlinkLoraParams(ModParams);
-    MlinkSetAirParams(ModParams->index, p.sf, p.cr, ModParams->PreambleLen, ModParams->PayloadLength,
+    MlinkSetAirParams(ModParams->index, ModParams->enum_rate, p.sf, p.cr, ModParams->PreambleLen, ModParams->PayloadLength,
                       ModParams->interval, p.bwHz);
 }
 

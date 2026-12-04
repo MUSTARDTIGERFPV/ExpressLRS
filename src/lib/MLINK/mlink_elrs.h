@@ -22,8 +22,8 @@ struct MlinkMrStats { uint8_t mode, requested; uint32_t txB, rxB; };
 MlinkMrStats MlinkMrStatsGet();
 // air parameters of the current rate, for per-length time on air (PFD normalisation)
 // tables for one MLINK rate (task context: float ToA); SetAirParams = prepare + select (rate setup)
-void MlinkPrepareRate(uint8_t rateIdx, uint8_t sf, uint8_t crLi, uint8_t preamble, uint8_t maxLen, uint32_t frameUs, uint32_t bwHz);
-void MlinkSetAirParams(uint8_t rateIdx, uint8_t sf, uint8_t crLi, uint8_t preamble, uint8_t maxLen, uint32_t frameUs, uint32_t bwHz);
+void MlinkPrepareRate(uint8_t rateIdx, uint8_t enumRate, uint8_t sf, uint8_t crLi, uint8_t preamble, uint8_t maxLen, uint32_t frameUs, uint32_t bwHz);
+void MlinkSetAirParams(uint8_t rateIdx, uint8_t enumRate, uint8_t sf, uint8_t crLi, uint8_t preamble, uint8_t maxLen, uint32_t frameUs, uint32_t bwHz);
 void MlinkSelectRate(uint8_t rateIdx); // ISR-safe: switch tables to a prepared rate
 uint32_t MlinkFrameUs();
 // rate switching: the TX schedules (loop context), both ends ask MlinkSwitchDue(nonce of the frame about to start)
