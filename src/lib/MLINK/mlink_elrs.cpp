@@ -656,6 +656,35 @@ void MlinkSerialIn(const uint8_t *d, uint32_t n)
     }
 }
 
+uint16_t MlinkSerialInFree()
+{
+    if (!mlinkEp)
+        return 0;
+    MLINK_LOCK();
+    const uint16_t f = mlinkEp->ingressFree();
+    MLINK_UNLOCK();
+    return f;
+}
+
+void MlinkSerialInReset()
+{
+    if (!mlinkEp)
+        return;
+    MLINK_LOCK();
+    mlinkEp->ingressReset();
+    MLINK_UNLOCK();
+}
+
+uint16_t MlinkEgressAvail()
+{
+    if (!mlinkEp)
+        return 0;
+    MLINK_LOCK();
+    const uint16_t a = mlinkEp->egressAvail();
+    MLINK_UNLOCK();
+    return a;
+}
+
 bool MlinkCrsfSend(const uint8_t *frame, uint8_t len)
 {
     if (!mlinkEp)

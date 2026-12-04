@@ -10,6 +10,9 @@
 #endif
 #include "CRSFConnector.h"
 #include "common.h"
+#if defined(MLINK)
+#include "mlink_bay.h"
+#endif
 
 #ifdef PLATFORM_ESP32
 #include "driver/uart.h"
@@ -39,6 +42,15 @@ public:
     uint8_t GetMaxPacketBytes() const override { return maxPacketBytes; }
     int getMinPacketInterval() const override;
 
+#if defined(MLINK)
+    void bayMavOnFrame(const uint8_t *frame, uint8_t wireLen) override;
+    bool bayMavIsActive() const override;
+    uint16_t bayMavOutFree() const override;
+    bool bayMavPushOut(const uint8_t *data, uint16_t len) override;
+    void bayMavSetEnabled(bool enabled) override;
+    BayMavStats bayMavStats() const override;
+#endif
+
 private:
     uint8_t inBuffer[CRSF_MAX_PACKET_LEN] = {};
 
@@ -66,6 +78,21 @@ private:
 
 #if defined(PLATFORM_ESP32)
     bool UARTinverted = false;
+#endif
+
+#if defined(MLINK)
+    bool bayMavEnabled = false;
+    uint32_t bayLastRxMs = 0;
+    uint32_t bayLastRxByteUs = 0;
+    uint32_t bayPendingRxBytes = 0;
+    bool bayReplyPending = false;
+    uint8_t bayTxSeq = 0;
+    BayMavSeqRx bayRxSeq{};
+    uint16_t bayPeerCredit = 0;
+    uint8_t bayPeerFlags = 0;
+    uint16_t bayLastCreditSent = 0;
+    uint32_t bayRxData = 0, bayRxHb = 0, bayRxBytes = 0;
+    uint32_t bayTxData = 0, bayTxHb = 0, bayTxBytes = 0;
 #endif
 
     void sendSyncPacketToTX();

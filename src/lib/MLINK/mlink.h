@@ -109,6 +109,7 @@ public:
                 pos = 0;
         }
     }
+    void reset() { pos = need = 0; }
     static bool checkCrc(const uint8_t *f, uint16_t len, uint8_t crcExtra);
     static uint16_t crc(const uint8_t *d, uint16_t n, uint16_t c = 0xFFFF);
 
@@ -218,6 +219,7 @@ class MlinkRelTx
 {
 public:
     bool push(const uint8_t *rec, uint16_t n, bool bulk) { return bulk ? qLo.push(rec, n) : q.push(rec, n); }
+    uint16_t freeMin() const { const uint16_t a = q.free(), b = qLo.free(); return a < b ? a : b; }
     // allocate the bulk lane: the largest of MLINK_REL_TX_BUF_LO, 48K, 40K, 32K, 16K, 4K the heap gives; returns it
     uint16_t allocBulk();
     uint16_t bulkCapacity() const { return qLo.capacity(); }
@@ -393,6 +395,8 @@ public:
     }
     // serial side
     void ingress(const uint8_t *d, uint32_t n, uint32_t nowMs);
+    uint16_t ingressFree() const { return relTx.freeMin(); }
+    void ingressReset() { mav.reset(); }
     uint16_t egressAvail() const { return egress.size(); }
     uint16_t egressRead(uint8_t *d, uint16_t n)
     {

@@ -6,6 +6,9 @@
 #include "FIFO.h"
 #include "helpers.h"
 #include "logging.h"
+#if defined(MLINK)
+#include "mlink_elrs.h"
+#endif
 
 #if defined(PLATFORM_ESP32)
 #include <hal/uart_ll.h>
@@ -25,6 +28,12 @@ static constexpr int HANDSET_TELEMETRY_FIFO_SIZE = 128; // this is the smallest 
 /// Out FIFO to buffer messages///
 static constexpr auto CRSF_SERIAL_OUT_FIFO_SIZE = 256U;
 static FIFO<CRSF_SERIAL_OUT_FIFO_SIZE> SerialOutFIFO;
+
+#if defined(MLINK)
+// Separate 512 B FIFO for bay MAVLink downlink so MAVLink cannot starve link stats or Lua chunks
+static constexpr auto BAY_MAV_OUT_FIFO_SIZE = 512U;
+static FIFO<BAY_MAV_OUT_FIFO_SIZE> MavOutFIFO;
+#endif
 
 Stream *CRSFHandset::PortSecondary;
 
@@ -59,6 +68,10 @@ void CRSFHandset::Begin()
     halfDuplex = (GPIO_PIN_RCSIGNAL_TX == GPIO_PIN_RCSIGNAL_RX);
 
 #if defined(PLATFORM_ESP32)
+#if defined(MLINK)
+    // Multi-frame bay MAVLink uplink bursts (RC + HB + 4x DATA = ~293 B) exceed Arduino's 256 B default RX ring
+    Port.setRxBufferSize(1024);
+#endif
     portDISABLE_INTERRUPTS();
     UARTinverted = halfDuplex; // on a full UART we will start uninverted checking first
     Port.begin(UARTrequestedBaud, SERIAL_8N1,
@@ -259,43 +272,103 @@ void CRSFHandset::handleInput()
         flush_port_input();
     }
 
-    // Add new data, and then discard bytes until we start with header byte
-    auto toRead = std::min(Port.available(), CRSF_MAX_PACKET_LEN - SerialInPacketPtr);
-    SerialInPacketPtr += Port.readBytes(&inBuffer[SerialInPacketPtr], toRead);
-    alignBufferToSync(0);
+    // Drain all complete frames currently available before replying (critical for multi-frame bay MAVLink bursts)
+    bool readAny = false;
+    bool parsedAny = false;
+    uint32_t batchRxBytes = 0;
 
-    // Make sure we have at least a packet header and a length byte
-    if (SerialInPacketPtr < 3)
-        return;
-
-    // Sanity check: A total packet must be at least [sync][len][type][crc] (if no payload) and at most CRSF_MAX_PACKET_LEN
-    const uint32_t totalLen = inBuffer[1] + 2;
-    if (totalLen < 4 || totalLen > CRSF_MAX_PACKET_LEN)
+    for (;;)
     {
-        // Start looking for another packet after this start byte
-        alignBufferToSync(1);
-        return;
+        auto toRead = std::min(Port.available(), CRSF_MAX_PACKET_LEN - SerialInPacketPtr);
+        if (toRead > 0)
+        {
+            SerialInPacketPtr += Port.readBytes(&inBuffer[SerialInPacketPtr], toRead);
+            readAny = true;
+        }
+        alignBufferToSync(0);
+
+        // Make sure we have at least a packet header and a length byte
+        if (SerialInPacketPtr < 3)
+            break;
+
+        // Sanity check: A total packet must be at least [sync][len][type][crc] (if no payload) and at most CRSF_MAX_PACKET_LEN
+        const uint32_t totalLen = inBuffer[1] + 2;
+        if (totalLen < 4 || totalLen > CRSF_MAX_PACKET_LEN)
+        {
+            // Start looking for another packet after this start byte
+            alignBufferToSync(1);
+            continue;
+        }
+
+        // Only proceed once there are enough bytes in the buffer for the entire packet
+        if (SerialInPacketPtr < totalLen)
+            break;
+
+        uint8_t CalculatedCRC = crsfRouter.crsf_crc.calc(&inBuffer[2], totalLen - 3);
+        if (CalculatedCRC == inBuffer[totalLen - 1])
+        {
+            GoodPktsCount++;
+            ProcessPacket();
+            parsedAny = true;
+            batchRxBytes += totalLen;
+        }
+        else
+        {
+            DBGLN("UART CRC failure");
+            BadPktsCount++;
+        }
+
+        SerialInPacketPtr -= totalLen;
+        memmove(inBuffer, &inBuffer[totalLen], SerialInPacketPtr);
     }
 
-    // Only proceed one there are enough bytes in the buffer for the entire packet
-    if (SerialInPacketPtr < totalLen)
+#if defined(MLINK)
+    if (halfDuplex && bayMavIsActive())
+    {
+        const uint32_t nowUs = micros();
+#if defined(PLATFORM_ESP32)
+        // Also check the UART0 hardware RX FIFO (Arduino's ring buffer lags up to 112 B until full/timeout)
+        const bool hwRxBusy = (uart_ll_get_rxfifo_len(UART_LL_GET_HW(0)) > 0);
+#else
+        const bool hwRxBusy = false;
+#endif
+        if (readAny || hwRxBusy)
+        {
+            bayLastRxByteUs = nowUs;
+        }
+        if (parsedAny)
+        {
+            bayReplyPending = true;
+            bayPendingRxBytes += batchRxBytes;
+        }
+        // Drop any stale stray sync byte if the wire has been quiet for 500 us
+        if (SerialInPacketPtr > 0 && !hwRxBusy && Port.available() == 0 && (uint32_t)(nowUs - bayLastRxByteUs) >= 500u)
+        {
+            SerialInPacketPtr = 0;
+        }
+        // Wait for a brief RX-idle gap so the handset finishes any multi-frame burst and releases the single wire
+        const uint32_t idleWaitUs = UARTrequestedBaud >= 921600 ? 80u : 250u;
+        if (bayReplyPending && !hwRxBusy && SerialInPacketPtr == 0 && Port.available() == 0 &&
+            (uint32_t)(nowUs - bayLastRxByteUs) >= idleWaitUs)
+        {
+            const uint32_t rxTotal = bayPendingRxBytes;
+            bayReplyPending = false;
+            bayPendingRxBytes = 0;
+            handleOutput(rxTotal);
+        }
         return;
-
-    uint8_t CalculatedCRC = crsfRouter.crsf_crc.calc(&inBuffer[2], totalLen - 3);
-    if (CalculatedCRC == inBuffer[totalLen - 1])
-    {
-        GoodPktsCount++;
-        ProcessPacket();
-        handleOutput(totalLen);
     }
-    else
+    if (bayReplyPending)
     {
-        DBGLN("UART CRC failure");
-        BadPktsCount++;
+        bayReplyPending = false;
+        bayPendingRxBytes = 0;
     }
+#endif
 
-    SerialInPacketPtr -= totalLen;
-    memmove(inBuffer, &inBuffer[totalLen], SerialInPacketPtr);
+    if (parsedAny)
+    {
+        handleOutput(batchRxBytes);
+    }
 }
 
 void CRSFHandset::handleOutput(const uint32_t receivedBytes)
@@ -310,6 +383,11 @@ void CRSFHandset::handleOutput(const uint32_t receivedBytes)
         SerialOutFIFO.lock();
         SerialOutFIFO.flush();
         SerialOutFIFO.unlock();
+#if defined(MLINK)
+        MavOutFIFO.lock();
+        MavOutFIFO.flush();
+        MavOutFIFO.unlock();
+#endif
         return;
     }
 
@@ -318,6 +396,7 @@ void CRSFHandset::handleOutput(const uint32_t receivedBytes)
         sendSyncPacketToTX(); // calculate mixer sync packet if needed
     }
 
+    uint32_t fifoSentBytes = 0;
     // if partial package remaining, or data in the output FIFO that needs to be written
     if (packageLengthRemaining > 0 || SerialOutFIFO.size() > 0) {
         uint8_t periodBytesRemaining = HANDSET_TELEMETRY_FIFO_SIZE;
@@ -357,9 +436,156 @@ void CRSFHandset::handleOutput(const uint32_t receivedBytes)
             sendingOffset += writeLength;
             packageLengthRemaining -= writeLength;
             periodBytesRemaining -= writeLength;
+            fifoSentBytes += writeLength;
         } while(periodBytesRemaining != 0 && SerialOutFIFO.size() != 0);
     }
+
+#if defined(MLINK)
+    // After link stats / Lua chunks, send bay MAVLink HEARTBEAT + whole DATA frames within the window budget.
+    if (bayMavIsActive())
+    {
+#if defined(MLINK_BAY_FORCE_HD_BUDGET)
+        const bool hdBudget = true;
+#else
+        const bool hdBudget = halfDuplex;
+#endif
+        uint32_t budget = hdBudget
+            ? bayMavWindowBudget(UARTrequestedBaud, (uint32_t)RequestedRCpacketInterval, receivedBytes + fifoSentBytes)
+            : BAY_MAV_MAX_BUDGET;
+
+        if (budget >= BAY_MAV_HB_WIRE_LEN)
+        {
+            if (halfDuplex && !transmitting)
+            {
+                transmitting = true;
+                duplex_set_TX();
+            }
+
+            const uint16_t credit = MlinkSerialInFree();
+            const uint8_t flags = (MavOutFIFO.size() > 0 || MlinkEgressAvail() > 0) ? BAY_MAV_FLAG_DATA_WAITING : 0;
+            uint8_t frame[CRSF_MAX_PACKET_LEN];
+            const uint8_t hbLen = bayMavBuildHeartbeat(
+                frame, CRSF_ADDRESS_RADIO_TRANSMITTER, CRSF_ADDRESS_CRSF_TRANSMITTER,
+                bayTxSeq, credit, flags);
+            Port.write(frame, hbLen);
+            budget -= hbLen;
+            bayTxHb++;
+            bayLastCreditSent = credit;
+
+            while (budget > BAY_MAV_HDR_OVERHEAD)
+            {
+                uint8_t body[BAY_MAV_MAX_BODY];
+                uint16_t take = 0;
+                MavOutFIFO.lock();
+                const uint16_t avail = MavOutFIFO.size();
+                if (avail > 0)
+                {
+                    const uint32_t maxBody = std::min<uint32_t>(BAY_MAV_MAX_BODY, budget - BAY_MAV_HDR_OVERHEAD);
+                    if (avail <= maxBody || maxBody >= 8)
+                    {
+                        take = (uint16_t)std::min<uint32_t>(avail, maxBody);
+                        MavOutFIFO.popBytes(body, take);
+                    }
+                }
+                MavOutFIFO.unlock();
+                if (take == 0)
+                    break;
+
+                const uint8_t flen = bayMavBuildFrame(
+                    frame, CRSF_ADDRESS_RADIO_TRANSMITTER, CRSF_ADDRESS_CRSF_TRANSMITTER,
+                    BAY_MAV_KIND_DATA, bayTxSeq++, body, (uint8_t)take);
+                Port.write(frame, flen);
+                budget -= flen;
+                bayTxData++;
+                bayTxBytes += take;
+            }
+        }
+    }
+#endif
 }
+
+#if defined(MLINK)
+void CRSFHandset::bayMavSetEnabled(bool enabled)
+{
+    bayMavEnabled = enabled;
+    if (!enabled)
+    {
+        bayLastRxMs = 0;
+        bayReplyPending = false;
+        bayPendingRxBytes = 0;
+        MavOutFIFO.lock();
+        MavOutFIFO.flush();
+        MavOutFIFO.unlock();
+    }
+}
+
+bool CRSFHandset::bayMavIsActive() const
+{
+    return bayMavEnabled && controllerConnected && bayLastRxMs != 0 &&
+           (uint32_t)(millis() - bayLastRxMs) < BAY_MAV_LIVENESS_MS;
+}
+
+uint16_t CRSFHandset::bayMavOutFree() const
+{
+    return (uint16_t)(BAY_MAV_OUT_FIFO_SIZE - MavOutFIFO.size());
+}
+
+bool CRSFHandset::bayMavPushOut(const uint8_t *data, uint16_t len)
+{
+    if (!len)
+        return true;
+    MavOutFIFO.lock();
+    const bool ok = (MavOutFIFO.size() + len <= BAY_MAV_OUT_FIFO_SIZE);
+    if (ok)
+        MavOutFIFO.pushBytes(data, len);
+    MavOutFIFO.unlock();
+    return ok;
+}
+
+void CRSFHandset::bayMavOnFrame(const uint8_t *frame, uint8_t wireLen)
+{
+    if (!bayMavEnabled)
+        return;
+    BayMavParsed p;
+    if (!bayMavParseFrame(frame, wireLen, CRSF_ADDRESS_CRSF_TRANSMITTER, CRSF_ADDRESS_RADIO_TRANSMITTER, p, false))
+        return;
+
+    const uint32_t now = millis();
+    if (!bayMavIsActive())
+    {
+        bayRxSeq.reset();
+        MavOutFIFO.lock();
+        MavOutFIFO.flush();
+        MavOutFIFO.unlock();
+    }
+    bayLastRxMs = now ? now : 1;
+
+    if (p.kind == BAY_MAV_KIND_HEARTBEAT)
+    {
+        bayRxHb++;
+        bayPeerCredit = p.credit;
+        bayPeerFlags = p.flags;
+    }
+    else if (p.kind == BAY_MAV_KIND_DATA)
+    {
+        bayRxData++;
+        bayRxBytes += p.bodyLen;
+        if (bayRxSeq.onData(p.seq))
+            MlinkSerialInReset();
+        MlinkSerialIn(p.body, p.bodyLen);
+    }
+}
+
+Handset::BayMavStats CRSFHandset::bayMavStats() const
+{
+    return BayMavStats{
+        bayMavIsActive(),
+        bayRxData, bayRxHb, bayRxBytes, bayRxSeq.gaps,
+        bayTxData, bayTxHb, bayTxBytes,
+        bayPeerCredit, bayLastCreditSent, MavOutFIFO.size(),
+    };
+}
+#endif
 
 void CRSFHandset::duplex_set_RX() const
 {
@@ -386,8 +612,9 @@ void CRSFHandset::duplex_set_RX() const
 void CRSFHandset::duplex_set_TX() const
 {
 #if defined(PLATFORM_ESP32)
-    ESP_ERROR_CHECK(gpio_set_pull_mode((gpio_num_t)GPIO_PIN_RCSIGNAL_TX, GPIO_FLOATING));
-    ESP_ERROR_CHECK(gpio_set_pull_mode((gpio_num_t)GPIO_PIN_RCSIGNAL_RX, GPIO_FLOATING));
+    // Drive the idle level as OUTPUT before releasing the pull-up, with interrupts disabled so a radio ISR
+    // cannot preempt while the pin floats (prevented 120-170 us low glitches seen on Saleae pin 0).
+    portDISABLE_INTERRUPTS();
     if (UARTinverted)
     {
         ESP_ERROR_CHECK(gpio_set_level((gpio_num_t)GPIO_PIN_RCSIGNAL_TX, 0));
@@ -404,6 +631,9 @@ void CRSFHandset::duplex_set_TX() const
         gpio_matrix_in(MATRIX_DETACH_IN_HIGH, U0RXD_IN_IDX, false); // Disconnect RX from all pads
         gpio_matrix_out((gpio_num_t)GPIO_PIN_RCSIGNAL_TX, U0TXD_OUT_IDX, false, false);
     }
+    ESP_ERROR_CHECK(gpio_set_pull_mode((gpio_num_t)GPIO_PIN_RCSIGNAL_TX, GPIO_FLOATING));
+    ESP_ERROR_CHECK(gpio_set_pull_mode((gpio_num_t)GPIO_PIN_RCSIGNAL_RX, GPIO_FLOATING));
+    portENABLE_INTERRUPTS();
 #elif defined(PLATFORM_ESP8266)
     // Disable loopback to disconnect the RX pin from the TX pin (not done, connection is full duplex uninverted)
     //USC0(UART0) &= ~BIT(UCLBE);

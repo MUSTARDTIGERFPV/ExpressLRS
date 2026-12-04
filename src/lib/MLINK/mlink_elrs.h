@@ -71,6 +71,9 @@ bool MlinkCrcOk(const uint8_t *pkt, uint8_t len);
 
 // serial side, from the main loop (takes the lock in small pieces)
 void MlinkSerialIn(const uint8_t *d, uint32_t n);
+uint16_t MlinkSerialInFree();
+void MlinkSerialInReset();
+uint16_t MlinkEgressAvail();
 uint16_t MlinkSerialOut(uint8_t *d, uint16_t max);
 class Print;
 // MlinkSerialOut into a port without blocking loop(): only what the port takes right now. tap (optional) sees the

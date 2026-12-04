@@ -37,6 +37,7 @@ void sendMAVLinkTelemetryToBackpack(uint8_t *) {}
 #include "MAVLink.h"
 #if defined(MLINK)
 #include "mlink_elrs.h"
+#include "mlink_bay.h"
 #endif
 #if defined(BENCH_STATS)
 extern volatile uint32_t benchTxStartUs, benchTxLen;
@@ -2311,6 +2312,13 @@ void loop()
 #if defined(MLINK_BENCH_BURST)
             TxUSB->printf("#TXB bursts=%u us=%u\n", (unsigned)MlinkBenchBurstCount(), (unsigned)MlinkBenchBurstUs());
 #endif
+            {
+              const Handset::BayMavStats b = handset->bayMavStats();
+              TxUSB->printf("#TXBAY act=%d rxD=%u rxH=%u rxB=%u gap=%u txD=%u txH=%u txB=%u pCred=%u sCred=%u outQ=%u\n",
+                            (int)b.active, (unsigned)b.rxData, (unsigned)b.rxHb, (unsigned)b.rxBytes, (unsigned)b.rxGaps,
+                            (unsigned)b.txData, (unsigned)b.txHb, (unsigned)b.txBytes, (unsigned)b.peerCredit,
+                            (unsigned)b.lastCreditSent, (unsigned)b.outQueued);
+            }
 #endif
       TxUSB->printf("#TOA");
       for (int l = 13; l < 256; l++)
@@ -2433,9 +2441,33 @@ void loop()
   {
     checkSendLinkStatsToHandset(now);
 #if defined(MLINK)
-    if (OtaIsMlink && config.GetLinkMode() == TX_MAVLINK_MODE)
+    const bool mlinkMav = OtaIsMlink && config.GetLinkMode() == TX_MAVLINK_MODE;
+    handset->bayMavSetEnabled(mlinkMav);
+    if (mlinkMav)
     {
-      MlinkSerialDrain(TxUSB, TxUSB != BackpackOrLogStrm ? sendMAVLinkRawToBackpack : nullptr);
+      if (handset->bayMavIsActive())
+      {
+        // Backpressure, not drop: pull from MLINK egress only when MavOutFIFO has room for a full 56 B chunk.
+        const uint16_t bayRoom = handset->bayMavOutFree();
+        if (bayRoom >= BAY_MAV_MAX_BODY)
+        {
+          uint8_t mb[256];
+          const uint16_t want = bayRoom < sizeof(mb) ? bayRoom : sizeof(mb);
+          const uint16_t n = MlinkSerialOut(mb, want);
+          if (n > 0)
+          {
+            handset->bayMavPushOut(mb, n);
+            if (TxUSB && TxUSB->availableForWrite() >= (int)n)
+              TxUSB->write(mb, n);
+            if (TxUSB != BackpackOrLogStrm)
+              sendMAVLinkRawToBackpack(mb, n);
+          }
+        }
+      }
+      else
+      {
+        MlinkSerialDrain(TxUSB, TxUSB != BackpackOrLogStrm ? sendMAVLinkRawToBackpack : nullptr);
+      }
       // the RX's own CRSF (Lua parameters, device info) arrives on MLINK's reliable lane
       uint8_t cf[CRSF_MAX_PACKET_LEN];
       uint8_t cn;

@@ -36,6 +36,13 @@ bool TXModuleEndpoint::handleRaw(const crsf_header_t *message)
         RcPacketToChannelsData(message);
         return true;    // do NOT forward channel data via CRSF, as we have 'magic' OTA encoding
     }
+#if defined(MLINK)
+    if (message->type == CRSF_FRAMETYPE_MAVLINK_ENVELOPE)
+    {
+        handset->bayMavOnFrame((const uint8_t *)message, CRSF_FRAME_SIZE(message->frame_size));
+        return true;    // handled locally by the TX bay MAVLink tunnel; never forward toward OTA
+    }
+#endif
     return false;
 }
 

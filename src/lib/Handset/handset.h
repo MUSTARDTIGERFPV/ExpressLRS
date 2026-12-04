@@ -108,6 +108,22 @@ public:
      */
     uint32_t GetRCdataLastRecv() const { return RCdataLastRecv; }
 
+#if defined(MLINK)
+    struct BayMavStats
+    {
+        bool active;
+        uint32_t rxData, rxHb, rxBytes, rxGaps;
+        uint32_t txData, txHb, txBytes;
+        uint16_t peerCredit, lastCreditSent, outQueued;
+    };
+    virtual void bayMavOnFrame(const uint8_t *frame, uint8_t wireLen) {}
+    virtual bool bayMavIsActive() const { return false; }
+    virtual uint16_t bayMavOutFree() const { return 0; }
+    virtual bool bayMavPushOut(const uint8_t *data, uint16_t len) { return false; }
+    virtual void bayMavSetEnabled(bool enabled) {}
+    virtual BayMavStats bayMavStats() const { return {}; }
+#endif
+
 #if defined(DEBUG_TX_FREERUN)
     /**
      * @brief Can be used to force a connected callback for debugging
