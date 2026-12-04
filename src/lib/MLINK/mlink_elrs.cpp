@@ -56,7 +56,7 @@ struct MlinkRateTab
 {
     bool valid;
     bool li;              // configured CR is a long-interleaver one: per-packet CR allowed
-    uint8_t rateIdx, maxLen;
+    uint8_t rateIdx, enumRate, maxLen;
     uint8_t sf, preamble; // modulation, kept for bench timing
     uint8_t cr;           // configured CR 1..4 (LI: depth index, 4 = 4/8)
     uint8_t preQ;         // preamble + fixed symbols, in quarter symbols
@@ -264,7 +264,15 @@ static MlinkRateTab *findTab(uint8_t rateIdx)
     return nullptr;
 }
 
-void MlinkPrepareRate(uint8_t rateIdx, uint8_t sf, uint8_t crLi, uint8_t preamble, uint8_t len, uint32_t frame, uint32_t bwHz)
+static MlinkRateTab *findTabByEnum(uint8_t enumRate)
+{
+    for (auto &t : tabs)
+        if (t.valid && t.enumRate == enumRate)
+            return &t;
+    return nullptr;
+}
+
+void MlinkPrepareRate(uint8_t rateIdx, uint8_t enumRate, uint8_t sf, uint8_t crLi, uint8_t preamble, uint8_t len, uint32_t frame, uint32_t bwHz)
 {
     MlinkRateTab *t = findTab(rateIdx);
     if (!t)
@@ -276,6 +284,7 @@ void MlinkPrepareRate(uint8_t rateIdx, uint8_t sf, uint8_t crLi, uint8_t preambl
     t->li = crLi >= 0x05;
     t->cr = crLi == 0x07 ? 4 : crLi == 0x06 ? 2 : crLi == 0x05 ? 1 : crLi;
     t->rateIdx = rateIdx;
+    t->enumRate = enumRate;
     t->maxLen = len;
     t->sf = sf;
     t->preamble = preamble;
@@ -373,9 +382,9 @@ void ICACHE_RAM_ATTR MlinkSelectRate(uint8_t rateIdx)
     rxGrantThis = t->gDef;
 }
 
-void MlinkSetAirParams(uint8_t rateIdx, uint8_t sf, uint8_t crLi, uint8_t preamble, uint8_t len, uint32_t frame, uint32_t bwHz)
+void MlinkSetAirParams(uint8_t rateIdx, uint8_t enumRate, uint8_t sf, uint8_t crLi, uint8_t preamble, uint8_t len, uint32_t frame, uint32_t bwHz)
 {
-    MlinkPrepareRate(rateIdx, sf, crLi, preamble, len, frame, bwHz);
+    MlinkPrepareRate(rateIdx, enumRate, sf, crLi, preamble, len, frame, bwHz);
     MlinkSelectRate(rateIdx);
     applySegMax();
     // a rate set from outside a switch (rendezvous, reconnect) cancels any pending one
@@ -451,12 +460,14 @@ uint32_t ICACHE_RAM_ATTR MlinkFrameUs() { return cur->frameUs; }
 // The TX announces "rate r from the frame whose nonce&0xFF is n" in a control chunk in every uplink until then.
 bool MlinkTxScheduleSwitch(uint8_t rateIdx, uint32_t nonceNow, uint8_t inFrames)
 {
-    if (!mlinkEp || !findTab(rateIdx) || swRate >= 0)
+    MlinkRateTab *t = findTab(rateIdx);
+    if (!mlinkEp || !t || swRate >= 0)
         return false;
     const uint8_t n = (uint8_t)(nonceNow + inFrames);
     MLINK_LOCK();
     mlinkEp->ctrlOut[0] = 'R';
-    mlinkEp->ctrlOut[1] = rateIdx;
+    // Send canonical enum_rate on the wire so cross-chip TX/RX (e.g. LR1121 <-> SX1280) map to their own table index
+    mlinkEp->ctrlOut[1] = t->enumRate;
     mlinkEp->ctrlOut[2] = n;
     mlinkEp->ctrlOutLen = 3;
     swNonce = n;
@@ -909,15 +920,16 @@ void ICACHE_RAM_ATTR MlinkOnPacket(const uint8_t *pkt, uint8_t len)
         if (mlinkEp->ctrlInNew)
         {
             mlinkEp->ctrlInNew = false;
-            if (mlinkEp->ctrlInLen >= 3 && mlinkEp->ctrlIn[0] == 'R' && findTab(mlinkEp->ctrlIn[1]))
+            MlinkRateTab *t = mlinkEp->ctrlInLen >= 3 && mlinkEp->ctrlIn[0] == 'R' ? findTabByEnum(mlinkEp->ctrlIn[1]) : nullptr;
+            if (t)
             {
                 if (swRate < 0)
                 {
                     swNonce = mlinkEp->ctrlIn[2];
-                    swRate = mlinkEp->ctrlIn[1];
+                    swRate = t->rateIdx;
                     swSched++;
                 }
-                else if (swRate != mlinkEp->ctrlIn[1] || swNonce != mlinkEp->ctrlIn[2])
+                else if (swRate != t->rateIdx || swNonce != mlinkEp->ctrlIn[2])
                     swIgnored++;
             }
         }
