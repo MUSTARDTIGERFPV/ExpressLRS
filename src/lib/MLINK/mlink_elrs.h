@@ -80,6 +80,21 @@ void MlinkSerialDrain(Print *port, void (*tap)(const uint8_t *, uint16_t) = null
 bool MlinkCrsfSend(const uint8_t *frame, uint8_t len);
 uint8_t MlinkCrsfRecv(uint8_t *frame, uint8_t max);
 
+// Uplink byte 0. It starts as byte 0 of the OTA8 RC block: packetType bits 1..0, stubbornAck bit 2, uplinkPower
+// bits 5..3, isHighAux bit 6, isArmed bit 7. MLINK uses bits 7..4 for its own flags (bit 7 plain CR, bits 6..5
+// multi-radio mode, bit 4 slot B). The RC bits that must survive move down: isHighAux to bit 2, isArmed to bit 3.
+// stubbornAck is free here (MLINK has its own ARQ, the RC block always packs it 0). uplinkPower does not fit and
+// goes as 0. Without this, isHighAux was the multi-radio mode: the RX never got AUX6-9 and, in 16ch mode, never
+// output a channel.
+inline uint8_t MlinkRcByte0ToAir(uint8_t ota8Byte0)
+{
+    return (ota8Byte0 & 0x03) | ((ota8Byte0 >> 4) & 0x04) | ((ota8Byte0 >> 4) & 0x08);
+}
+inline uint8_t MlinkRcByte0FromAir(uint8_t airByte0)
+{
+    return (airByte0 & 0x03) | ((airByte0 & 0x04) << 4) | ((airByte0 & 0x08) << 4);
+}
+
 // radio side, from ISRs
 // TX: build an uplink. rcBlock = the 11-byte OTA8 RC block (byte 0 carries the packet type). Returns length.
 // multi-radio speed: also builds packet B into pktB (same length) and sets *hasB; send A on the primary frequency

@@ -1519,7 +1519,13 @@ bool ICACHE_RAM_ATTR ProcessRFPacket(SX12xxDriverCommon::rx_status const status)
     if (isMlinkPkt)
     {
         if ((Radio.RXdataBuffer[0] & 0x03) == PACKET_TYPE_RCDATA)
-            ProcessRfPacket_RC(otaPktPtr); // bytes 0..10 are an OTA8 RC block
+        {
+            // bytes 0..10 are an OTA8 RC block, with byte 0 shared with the MLINK flags (MlinkRcByte0ToAir)
+            WORD_ALIGNED_ATTR OTA_Packet_s rc;
+            memcpy(&rc, Radio.RXdataBuffer, 11);
+            ((uint8_t *)&rc)[0] = MlinkRcByte0FromAir(Radio.RXdataBuffer[0]);
+            ProcessRfPacket_RC(&rc);
+        }
         mlinkSlotsGot |= (Radio.RXdataBuffer[0] & 0x10) ? 2 : 1;
         if (connectionState == connected)
             MlinkOnPacket(Radio.RXdataBuffer, Radio.RXdataLength);

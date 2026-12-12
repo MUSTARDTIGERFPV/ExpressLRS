@@ -772,9 +772,8 @@ uint8_t ICACHE_RAM_ATTR MlinkBuildUplink(uint8_t *pkt, const uint8_t *rcBlock, u
     uint16_t len = mlinkEp->buildPacket(pkt, room, millis(), gNext);
     pcrLastPlain = plain;
     txLastSync = false;
-    // byte 0 is the OTA8 type + crcHigh; MLINK has its own CRC16, so crcHigh carries: bit 7 plain CR, bits 6..5
-    // multi-radio mode, bit 4 slot B
-    pkt[0] = (pkt[0] & 0x0F) | (plain ? 0x80 : 0) | (uint8_t)(mr << 5);
+    // byte 0: the RC bits in 3..0 (MlinkRcByte0ToAir), then bit 7 plain CR, bits 6..5 multi-radio mode, bit 4 slot B
+    pkt[0] = MlinkRcByte0ToAir(rcBlock[0]) | (plain ? 0x80 : 0) | (uint8_t)(mr << 5);
     if (plain)
         pcrTxPlain++;
     else
@@ -784,7 +783,7 @@ uint8_t ICACHE_RAM_ATTR MlinkBuildUplink(uint8_t *pkt, const uint8_t *rcBlock, u
     {
         memcpy(pktB, rcBlock, 11);
         lenB = mlinkEp->buildPacket(pktB, room, millis(), gNext, 1);
-        pktB[0] = (pktB[0] & 0x0F) | (plain ? 0x80 : 0) | (uint8_t)(mr << 5) | 0x10;
+        pktB[0] = MlinkRcByte0ToAir(rcBlock[0]) | (plain ? 0x80 : 0) | (uint8_t)(mr << 5) | 0x10;
         len = mrEqualize(pkt, len, pktB, lenB);
         mrTxB++;
     }
