@@ -59,7 +59,12 @@ private:
     // must not be a valid power register value
     static constexpr uint8_t PWRPENDING_NONE = 0x7f;
     static constexpr uint8_t SX1280_TX_BUFFER_BASE = 0x00;
+#if defined(MLINK)
+    // MLINK is strictly half-duplex TDD: share the full 256 B FIFO so explicit-header packets > 128 B fit without wrap.
+    static constexpr uint8_t SX1280_RX_BUFFER_BASE = 0x00;
+#else
     static constexpr uint8_t SX1280_RX_BUFFER_BASE = 0x80;
+#endif
 
     SX1280_RadioOperatingModes_t currOpmode;
     uint8_t packet_mode;

@@ -260,12 +260,13 @@ uint16_t MlinkEgress::decode(const uint8_t *r, uint16_t avail, uint8_t *f, uint1
 }
 
 // ---------------- reliable sender ----------------
-uint16_t MlinkRelTx::allocBulk()
+uint16_t MlinkRelTx::allocBulk(uint16_t maxBytes)
 {
     static const uint16_t sizes[] = {MLINK_REL_TX_BUF_LO, 49152, 40960, 32768, 16384, 4096};
+    const uint16_t lim = maxBytes < MLINK_REL_TX_BUF_LO ? maxBytes : (uint16_t)MLINK_REL_TX_BUF_LO;
     for (uint16_t s : sizes)
     {
-        if (s > MLINK_REL_TX_BUF_LO)
+        if (s > lim)
             continue;
         uint8_t *m = (uint8_t *)malloc(s);
         if (m)
@@ -286,6 +287,15 @@ bool MlinkRelTx::hasRetx() const
         if (s.used && s.retx)
             return true;
     return false;
+}
+
+uint16_t MlinkRelTx::maxInflightChunkLen() const
+{
+    uint16_t m = 0;
+    for (const Seg &s : win)
+        if (s.used && (uint16_t)(s.len + 2) > m)
+            m = (uint16_t)(s.len + 2);
+    return m;
 }
 
 uint16_t MlinkRelTx::fill(uint8_t *out, uint16_t max, uint32_t stamp, MlinkStats &st, bool retxOnly)

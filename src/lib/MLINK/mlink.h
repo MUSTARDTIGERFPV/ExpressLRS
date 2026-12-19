@@ -47,7 +47,10 @@
 #define MLINK_FLOW_HEADROOM 24576 // bulk-lane bytes kept free above the flow-gate close point (~0.5 s at 460800)
 #endif
 #ifndef MLINK_REL_TX_BUF_LO
-#define MLINK_REL_TX_BUF_LO 61440 // bulk lane: a whole ArduPilot param list (~40 KB compact) with room to spare
+#define MLINK_REL_TX_BUF_LO 61440 // bulk lane (air): a whole ArduPilot param list (~40 KB compact) with room to spare
+#endif
+#ifndef MLINK_REL_TX_BUF_LO_GND
+#define MLINK_REL_TX_BUF_LO_GND 16384 // bulk lane (ground/TX): mission & FTP writes are stop-and-wait (~60 frames headroom)
 #endif
 #define MLINK_REL_RX_BUF 2048
 #define MLINK_EGRESS_BUF 4096
@@ -224,8 +227,8 @@ public:
     MlinkRelTx &operator=(const MlinkRelTx &) = delete;
     ~MlinkRelTx() { free(qLo.release()); }
     bool push(const uint8_t *rec, uint16_t n, bool bulk) { return bulk ? qLo.push(rec, n) : q.push(rec, n); }
-    // allocate the bulk lane: the largest of MLINK_REL_TX_BUF_LO, 48K, 40K, 32K, 16K, 4K the heap gives; returns it
-    uint16_t allocBulk();
+    // allocate the bulk lane up to maxBytes: returns the size obtained
+    uint16_t allocBulk(uint16_t maxBytes = MLINK_REL_TX_BUF_LO);
     uint16_t bulkCapacity() const { return qLo.capacity(); }
     uint32_t backlog() const; // unsent + unacked bytes
     uint32_t bulkBacklog() const { return qLo.size(); }
@@ -235,6 +238,7 @@ public:
     // ack without waiting a frame. Costs no airtime beyond spare room and no RAM (the copies live in the window).
     uint16_t fillDup(uint8_t *out, uint16_t max, uint32_t pktStamp, MlinkStats &st);
     bool hasRetx() const;
+    uint16_t maxInflightChunkLen() const; // largest (2 + s.len) among currently unacked segments, or 0
     uint8_t nextSeqNo() const { return nextSeq; }
     // ack from peer, covering our packets with stamp <= coveredStamp
     void onAck(uint8_t cum, uint16_t bitmap, uint32_t coveredStamp);
@@ -393,7 +397,7 @@ public:
         // flow gate thresholds follow what the heap gave us. The FC keeps sending for a while after the gate closes
         // (its UART tx buffer plus its reaction time; SITL measured 10-15 KB at 460800), so keep MLINK_FLOW_HEADROOM
         // free above the close point; reopen two thirds of the way down. Small lanes fall back to 3/4 and 1/2.
-        const uint32_t cap = relTx.allocBulk();
+        const uint32_t cap = relTx.allocBulk(isGround ? MLINK_REL_TX_BUF_LO_GND : MLINK_REL_TX_BUF_LO);
         pol.flowHi = cap >= 2 * MLINK_FLOW_HEADROOM ? cap - MLINK_FLOW_HEADROOM : cap * 3 / 4;
         pol.flowLo = cap >= 2 * MLINK_FLOW_HEADROOM ? pol.flowHi * 2 / 3 : cap / 2;
     }
@@ -418,6 +422,7 @@ public:
     void onPacket(const uint8_t *pkt, uint16_t len, uint32_t nowMs, uint8_t slot = 0);
     uint32_t backlogBytes() const { return relTx.backlog() + streams.pendingBytes(); }
     uint32_t relBacklog() const { return relTx.backlog(); }
+    uint16_t maxInflightChunkLen() const { return relTx.maxInflightChunkLen(); }
     uint16_t streamBacklog() const { return streams.pendingBytes(); }
     uint32_t peerBacklog = 0; // from the last downlink header (ground only)
     uint8_t lastGrant = 0;    // grant from the last uplink (air only)

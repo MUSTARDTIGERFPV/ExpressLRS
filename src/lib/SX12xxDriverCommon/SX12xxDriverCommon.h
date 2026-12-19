@@ -71,7 +71,10 @@ public:
     void (*TXdoneCallback)(); //function pointer for callback
 
 #if defined(MLINK)
-    #define RXBuffSize 128
+    #ifndef MLINK_MAX_AIR_LEN
+    #define MLINK_MAX_AIR_LEN 192
+    #endif
+    #define RXBuffSize MLINK_MAX_AIR_LEN
 #else
     #define RXBuffSize 16
 #endif

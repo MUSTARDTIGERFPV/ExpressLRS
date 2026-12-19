@@ -13,6 +13,9 @@ void MlinkInit(bool isGround);
 #define MLINK_MR_OFF 0
 #define MLINK_MR_REDUNDANCY 1
 #define MLINK_MR_SPEED 2
+#ifndef MLINK_MAX_AIR_LEN
+#define MLINK_MAX_AIR_LEN 192
+#endif
 void MlinkMrInit(bool localDual);          // this end has two radios
 void MlinkMrRequest(uint8_t mode);         // TX: the user's multi-radio setting (Lua)
 void MlinkMrSetPeerDual(bool peerDual);    // TX: the RX reports two radios
