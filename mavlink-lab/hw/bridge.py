@@ -122,7 +122,9 @@ def main():
                 c.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
                 gnd.sock = c
                 continue
-            p = next(p for p in pipes if p.sock is x)
+            p = next((p for p in pipes if p.sock is x), None)
+            if p is None:
+                continue
             try:
                 d = x.recv(128 if getattr(p, "pace", False) else 4096)
             except OSError:

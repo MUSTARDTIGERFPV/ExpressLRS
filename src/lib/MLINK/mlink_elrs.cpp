@@ -62,7 +62,7 @@ static portMUX_TYPE mlinkMux = portMUX_INITIALIZER_UNLOCKED;
 #define MLINK_PCR 2 // 0 = configured CR only, 1 = always plain (bench), 2 = adaptive
 #endif
 #ifndef MLINK_PCR_CR
-#define MLINK_PCR_CR 2 // plain CR on LI rungs: 1..4 = 4/5..4/8 (4/6 bench-verified; verify 1=4/5 on silicon before switching default)
+#define MLINK_PCR_CR 1 // plain CR on LI rungs: 1..4 = 4/5..4/8 (4/5 -> LI 4/8 bench-verified 100% on SX1280 SF6..SF9)
 #endif
 #ifndef MLINK_PCR_CR_FAST
 #define MLINK_PCR_CR_FAST 1 // plain CR on plain 4/7 rungs (M12/M20): 4/5
