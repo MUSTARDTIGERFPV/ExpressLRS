@@ -114,6 +114,8 @@ static MlinkRateTab tabs[MLINK_MAX_RATES];
 static MlinkRateTab *cur = &tabs[0];
 static const uint8_t upMinLen = 11 + 4 + 2; // ground header + CRC
 static uint8_t txCurGrant = 0;
+static volatile bool peerNeedFullGrant = false; // RX holds an unacked segment larger than gBusy (downlink bit 3)
+static volatile bool peerCap1625 = false;       // RX advertises 1625 kHz LoRa support (downlink bit 2; SX1280 only)
 static uint8_t txThisGrant = 0;             // TX: grant of the frame whose uplink was just built (bench)              // TX: grant announced for the current frame
 static volatile uint8_t rxAnnGrant = 0;
 static volatile bool rxAnnValid = false;
@@ -477,8 +479,6 @@ void MLINK_IRAM MlinkCancelSwitch()
 }
 
 static volatile bool txLastSync = false; // the last uplink was no MLINK packet (a SYNC, or none at all)
-static volatile bool peerNeedFullGrant = false; // RX holds an unacked segment larger than gBusy (downlink bit 3)
-static volatile bool peerCap1625 = false;       // RX advertises 1625 kHz LoRa support (downlink bit 2; SX1280 only)
 bool MLINK_IRAM MlinkPeerSupports1625() { return peerCap1625; }
 void MlinkResetPeerCaps() { peerCap1625 = false; peerNeedFullGrant = false; }
 bool MLINK_IRAM MlinkLastUplinkNotMlink() { return txLastSync; }
