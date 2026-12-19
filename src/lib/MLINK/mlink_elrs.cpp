@@ -530,16 +530,19 @@ uint32_t MLINK_IRAM_RX MlinkRxNextTickOffsetUs()
     rxAnnValid = false;
     if (rxGrantThis > cur->maxLen || rxGrantThis < 14)
         rxGrantThis = cur->gDef;
-    // tick offset from the tock: tock is TOCK_LEAD before the uplink, the downlink goes on air DL_LATENCY after the tick
+    // tick offset from the tock: tock is TOCK_LEAD before the uplink, the downlink goes on air DL_LATENCY after the tick.
+    // Speed mode builds and writes two packets over SPI per tick, adding ~100-150 us before TX_START.
     int32_t dlStart = (int32_t)cur->frameUs - (int32_t)cur->guardUs - (int32_t)toaUs(cur, rxGrantThis, false);
     MLINK_UNLOCK();
-    int32_t off = dlStart + MLINK_TOCK_LEAD_US - MLINK_DL_LATENCY_US;
+    const int32_t lat = (MlinkMrMode() == MLINK_MR_SPEED) ? (MLINK_DL_LATENCY_US + 100) : MLINK_DL_LATENCY_US;
+    int32_t off = dlStart + MLINK_TOCK_LEAD_US - lat;
     return off > 1000 ? (uint32_t)off : 1000;
 }
 
 uint32_t MLINK_IRAM_RX MlinkToaUs(uint8_t len, bool plain) { return toaUs(cur, len, plain); }
 uint8_t MlinkMaxLen() { return cur->maxLen; }
 uint32_t MLINK_IRAM MlinkFrameUs() { return cur->frameUs; }
+uint32_t MLINK_IRAM_RX MlinkSymUs() { return (cur->tsNs + 500) / 1000; }
 
 // ---------------- rate switching ----------------
 // The TX announces "rate r from the frame whose nonce&0xFF is n" in a control chunk in every uplink until then.
@@ -796,6 +799,12 @@ uint16_t MlinkSerialOut(uint8_t *d, uint16_t max)
 // for MLINK_STUCK_MS gets the egress dropped, which is what the timed-out blocking write did: holding it would back
 // up the reliable lane and the RX's CRSF (Lua) records queued on it behind the MAVLink.
 #define MLINK_STUCK_MS 250
+#if defined(BENCH_STATS)
+static uint16_t drainFrameRem = 0;
+static uint8_t drainHdr[3];
+static uint8_t drainHdrPos = 0;
+bool MlinkSerialInFrame() { return drainFrameRem > 0 || drainHdrPos > 0; }
+#endif
 void MlinkSerialDrain(Print *port, void (*tap)(const uint8_t *, uint16_t))
 {
     static uint32_t lastTookMs;
@@ -810,11 +819,59 @@ void MlinkSerialDrain(Print *port, void (*tap)(const uint8_t *, uint16_t))
             while ((n = MlinkSerialOut(mb, sizeof(mb))) > 0)
                 if (tap)
                     tap(mb, n); // keep feeding backpack when USB CDC has no host
+#if defined(BENCH_STATS)
+            drainFrameRem = 0;
+            drainHdrPos = 0;
+#endif
         }
         return;
     }
     lastTookMs = now;
     uint16_t n;
+#if defined(BENCH_STATS)
+    // Emit up to one MAVLink frame boundary per call so 1 Hz #TX/#RX bench prints never splice mid-frame
+    // when HardwareSerial's TX FIFO (128 B) splits a 263 B FTP frame across loop() iterations.
+    while (room > 0)
+    {
+        uint16_t want = room < (int)sizeof(mb) ? (uint16_t)room : (uint16_t)sizeof(mb);
+        if (drainFrameRem > 0)
+        {
+            if (want > drainFrameRem) want = drainFrameRem;
+            n = MlinkSerialOut(mb, want);
+            if (!n) break;
+            port->write(mb, n);
+            if (tap) tap(mb, n);
+            room -= n;
+            drainFrameRem -= n;
+            if (drainFrameRem == 0) break; // clean boundary: let loop() print BENCH_STATS if due
+        }
+        else
+        {
+            const uint8_t need = (drainHdrPos == 0) ? 1 : (uint8_t)((drainHdr[0] == 0xFE ? 2 : 3) - drainHdrPos);
+            if (want > need) want = need;
+            n = MlinkSerialOut(mb, want);
+            if (!n) break;
+            port->write(mb, n);
+            if (tap) tap(mb, n);
+            room -= n;
+            for (uint16_t i = 0; i < n; i++) drainHdr[drainHdrPos++] = mb[i];
+            if (drainHdrPos == 1 && drainHdr[0] != 0xFD && drainHdr[0] != 0xFE)
+            {
+                drainHdrPos = 0;
+            }
+            else if (drainHdrPos == 2 && drainHdr[0] == 0xFE)
+            {
+                drainFrameRem = (uint16_t)(8 + drainHdr[1] - 2);
+                drainHdrPos = 0;
+            }
+            else if (drainHdrPos == 3 && drainHdr[0] == 0xFD)
+            {
+                drainFrameRem = (uint16_t)(12 + drainHdr[1] + ((drainHdr[2] & 0x01) ? 13 : 0) - 3);
+                drainHdrPos = 0;
+            }
+        }
+    }
+#else
     while (room > 0 && (n = MlinkSerialOut(mb, room < (int)sizeof(mb) ? (uint16_t)room : sizeof(mb))) > 0)
     {
         port->write(mb, n);
@@ -822,6 +879,7 @@ void MlinkSerialDrain(Print *port, void (*tap)(const uint8_t *, uint16_t))
             tap(mb, n);
         room -= n;
     }
+#endif
 }
 
 // TX: while nobody answers, send short uplinks (RC + header + control): a tentative RX that is still tens of ms

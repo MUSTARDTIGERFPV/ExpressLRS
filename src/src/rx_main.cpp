@@ -360,6 +360,7 @@ static void ICACHE_RAM_ATTR mlinkApplyRadioRate(uint8_t idx)
 #endif
 #if defined(MLINK)
 static volatile int16_t mlinkRadioSwitchPending = -1; // RX: rate to put the radio on at the next tock
+static volatile uint8_t mlinkFastPull = 0;            // RX: snap PFD directly for first few frames after a rate switch
 // odd while the tock is moving the current and next rate together: the loop's forced-change test must not see the
 // two halves of a seamless switch and take it for a rate change
 static volatile uint32_t mlinkSwitchSeq = 0;
@@ -818,6 +819,17 @@ void ICACHE_RAM_ATTR updatePhaseLock()
         }
         else
         {
+#if defined(MLINK)
+            if (OtaIsMlink && mlinkFastPull)
+            {
+                mlinkFastPull--;
+                LPF_Offset.init(RawOffset);
+                LPF_OffsetDx.init(0);
+                const int32_t step = RawOffset < -1000 ? -1000 : (RawOffset > 1000 ? 1000 : RawOffset);
+                hwTimer::phaseShift(step);
+            }
+            else
+#endif
             hwTimer::phaseShift(Offset >> 2);
         }
 
@@ -918,8 +930,14 @@ static void ICACHE_RAM_ATTR MlinkSendDownlinkFromTick()
     const int16_t sw = MlinkSwitchDue(OtaNonce + 1);
     if (sw >= 0)
     {
+        const int32_t oldTsUs = (int32_t)MlinkSymUs();
         hwTimer::setIntervalNoAlarm(get_elrs_airRateConfig((uint8_t)sw)->interval);
         MlinkSelectRate((uint8_t)sw);
+        const int32_t newTsUs = (int32_t)MlinkSymUs();
+        // Modem RX_DONE latency scales ~1 Ts; stepping e.g. M150 (630 us) -> M12 (20 us) leaves the RX ~580 us late
+        // (past TOCK_LEAD_US=300 + M12 preamble=236 us). Pull the first new-rate frame earlier by ΔTs.
+        if (newTsUs < oldTsUs)
+            hwTimer::phaseShift(newTsUs - oldTsUs);
         mlinkRadioSwitchPending = sw;
     }
     hwTimer::setNextTickOffset(MlinkRxNextTickOffsetUs());
@@ -1083,6 +1101,7 @@ void ICACHE_RAM_ATTR HWtimerCallbackTock()
         mlinkRadioSwitchPending = -1;
         mlinkSwitchSeq++;
         mlinkApplyRadioRate(sw);
+        mlinkFastPull = 4;
         ExpressLRS_nextAirRateIndex = sw; // the loop must not treat this as a forced rate change
         mlinkSwitchSeq++;
         Radio.RXnb();
@@ -1165,6 +1184,7 @@ void ICACHE_RAM_ATTR TentativeConnection(unsigned long now)
     {
         MlinkCancelSwitch();
         mlinkRadioSwitchPending = -1;
+        mlinkFastPull = 0;
     }
 #endif
     setConnectionState(tentative);
@@ -1701,7 +1721,8 @@ void ICACHE_RAM_ATTR TXdoneISR()
         benchC4Dur[benchC4] += micros() - benchTxStartRx;
         benchDoneN[c]++;
         if (dtd > benchDoneMax[c]) benchDoneMax[c] = dtd;
-        if (dtd + 1500 > MlinkFrameUs()) benchDoneLate[c]++;
+        // benchTockUs leads uplink air start by MLINK_TOCK_LEAD_US (300 us), so GUARD (1500 us) before next uplink is 1200 us before next tock
+        if (dtd + 1200 > MlinkFrameUs()) benchDoneLate[c]++;
     }
 #endif
 #endif
@@ -2627,7 +2648,11 @@ void loop()
 #if defined(BENCH_STATS)
     {
         static uint32_t benchLast;
-        if (now - benchLast >= 1000)
+        if (now - benchLast >= 1000
+#if defined(MLINK)
+            && (!MlinkSerialInFrame() || now - benchLast >= 1100)
+#endif
+        )
         {
             benchLast = now;
             SERIAL_PROTOCOL_TX.printf("#RX t=%lu cs=%d rate=%u lq=%u rssi=%d snr=%d proto=%u tlm=%u\n", now, (int)connectionState,

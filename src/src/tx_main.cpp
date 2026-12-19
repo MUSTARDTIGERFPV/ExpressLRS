@@ -2344,7 +2344,11 @@ void loop()
 #if defined(BENCH_STATS)
   {
     static uint32_t benchLast;
-    if (now - benchLast >= 1000)
+    if (now - benchLast >= 1000
+#if defined(MLINK)
+        && (!MlinkSerialInFrame() || now - benchLast >= 1100)
+#endif
+    )
     {
       benchLast = now;
       TxUSB->printf("#TX t=%lu cs=%d rate=%u lq=%u rssi=%d snr=%d mode=%u tlm=%u uartIn=%u\n", (unsigned long)now, (int)connectionState,

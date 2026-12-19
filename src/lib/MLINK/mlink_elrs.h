@@ -31,6 +31,7 @@ void MlinkPrepareRate(uint8_t rateIdx, uint8_t enumRate, uint8_t sf, uint8_t crL
 void MlinkSetAirParams(uint8_t rateIdx, uint8_t enumRate, uint8_t sf, uint8_t crLi, uint8_t preamble, uint8_t maxLen, uint32_t frameUs, uint32_t bwHz);
 void MlinkSelectRate(uint8_t rateIdx); // ISR-safe: switch tables to a prepared rate
 uint32_t MlinkFrameUs();
+uint32_t MlinkSymUs();
 // rate switching: the TX schedules (loop context), both ends ask MlinkSwitchDue(nonce of the frame about to start)
 bool MlinkTxScheduleSwitch(uint8_t rateIdx, uint32_t nonceNow, uint8_t inFrames);
 int16_t MlinkSwitchDue(uint32_t nonce);
@@ -78,6 +79,9 @@ bool MlinkCrcOk(const uint8_t *pkt, uint8_t len);
 void MlinkSerialIn(const uint8_t *d, uint32_t n);
 uint16_t MlinkSerialOut(uint8_t *d, uint16_t max);
 class Print;
+#if defined(BENCH_STATS)
+bool MlinkSerialInFrame(); // true while MlinkSerialDrain has emitted part of a MAVLink frame
+#endif
 // MlinkSerialOut into a port without blocking loop(): only what the port takes right now. tap (optional) sees the
 // same bytes (the TX's backpack copy).
 void MlinkSerialDrain(Print *port, void (*tap)(const uint8_t *, uint16_t) = nullptr);
