@@ -11,11 +11,19 @@ extern uint16_t OtaCrcInitializer;
 #if defined(PLATFORM_ESP32)
 #include <esp_attr.h>
 // Without targets.h, Arduino-ESP32 expands ICACHE_RAM_ATTR to empty because CONFIG_ARDUINO_ISR_IRAM is unset
-// (timer and GPIO ISRs are registered with intr_alloc_flags = 0). Classic ESP32 TX only has ~2.9 KB of free IRAM0,
-// so MLINK_IRAM places only the small, timing-critical ISR helpers in IRAM while the bulk codec stays in flash.
+// (timer and GPIO ISRs are registered with intr_alloc_flags = 0). Classic ESP32 TX only has ~2.9 KB of free IRAM0
+// (shared with BLE), and -DBENCH_STATS adds ~0.9 KB more; MLINK_IRAM keeps tiny leaf ISR helpers in IRAM on all
+// targets, while MLINK_IRAM_RX puts larger helpers (whose callers MlinkBuild*/MlinkOnPacket already reside in flash
+// on TX) into IRAM only on RX (~35 KB free IRAM0).
 #define MLINK_IRAM IRAM_ATTR
+#if defined(TARGET_TX)
+#define MLINK_IRAM_RX
+#else
+#define MLINK_IRAM_RX IRAM_ATTR
+#endif
 #else
 #define MLINK_IRAM ICACHE_RAM_ATTR
+#define MLINK_IRAM_RX ICACHE_RAM_ATTR
 #endif
 
 bool OtaIsMlink = false;
@@ -89,7 +97,7 @@ struct MlinkRateTab
 };
 
 // time on air (us), integer (ISR): same formula as mlinkToaUs (explicit header, LoRa CRC off), to within 1 us
-static uint32_t MLINK_IRAM toaUs(const MlinkRateTab *t, uint16_t pl, bool plain)
+static uint32_t MLINK_IRAM_RX toaUs(const MlinkRateTab *t, uint16_t pl, bool plain)
 {
     const int32_t sf = t->sf;
     int32_t nsym;
@@ -141,7 +149,7 @@ static bool pcrAwait = false;         // no peer packet yet since we built our l
 static bool pcrHeard = false;         // a peer packet arrived since the rate was selected
 static volatile uint32_t pcrTxPlain = 0, pcrTxLi = 0, pcrRxPlain = 0, pcrRxLi = 0, pcrToLi = 0, pcrRxBytes = 0, pcrFbLost = 0, pcrSentMiss = 0;
 
-static bool MLINK_IRAM pcrPlainNext()
+static bool MLINK_IRAM_RX pcrPlainNext()
 {
 #if MLINK_PCR == 0
     return false;
@@ -170,7 +178,7 @@ static inline uint16_t pcrEw(uint16_t v, bool lost, uint8_t shift)
 }
 
 // a peer packet arrived carrying its "got your last packet" bit for our previous one (the packet built last)
-static void MLINK_IRAM pcrFeedback(bool got, uint32_t nowMs)
+static void MLINK_IRAM_RX pcrFeedback(bool got, uint32_t nowMs)
 {
     if (!got)
         pcrFbLost++;
@@ -214,7 +222,7 @@ static void MLINK_IRAM pcrFeedback(bool got, uint32_t nowMs)
 #ifndef MLINK_PCR_SILENT_LOSS
 #define MLINK_PCR_SILENT_LOSS 0
 #endif
-static void MLINK_IRAM pcrBeforeBuild(uint32_t nowMs)
+static void MLINK_IRAM_RX pcrBeforeBuild(uint32_t nowMs)
 {
     if (MLINK_PCR_SILENT_LOSS && pcrAwait && pcrHeard)
         pcrFeedback(false, nowMs);
@@ -279,7 +287,7 @@ void MlinkInit(bool isGround)
     epIsGround = isGround;
 }
 
-static MlinkRateTab *MLINK_IRAM findTab(uint8_t rateIdx)
+static MlinkRateTab *MLINK_IRAM_RX findTab(uint8_t rateIdx)
 {
     for (auto &t : tabs)
         if (t.valid && t.rateIdx == rateIdx)
@@ -287,7 +295,7 @@ static MlinkRateTab *MLINK_IRAM findTab(uint8_t rateIdx)
     return nullptr;
 }
 
-static MlinkRateTab *MLINK_IRAM findTabByEnum(uint8_t enumRate)
+static MlinkRateTab *MLINK_IRAM_RX findTabByEnum(uint8_t enumRate)
 {
     for (auto &t : tabs)
         if (t.valid && t.enumRate == enumRate)
@@ -395,7 +403,7 @@ void MlinkPrepareRate(uint8_t rateIdx, uint8_t enumRate, uint8_t sf, uint8_t crL
 
 // Per-rate segment cap, bounded by the slowest rung's unshared (full-frame) body so any segment already in flight
 // during a step-down can still be retransmitted in a single yielded frame without fragmenting sequence numbers.
-static uint16_t MLINK_IRAM segMaxForTab(const MlinkRateTab *t)
+static uint16_t MLINK_IRAM_RX segMaxForTab(const MlinkRateTab *t)
 {
     uint16_t s = (t && t->valid) ? (epIsGround ? t->segGround : t->segAir) : 0;
     if (!s)
@@ -413,7 +421,7 @@ static uint16_t MLINK_IRAM segMaxForTab(const MlinkRateTab *t)
     return s;
 }
 
-static void MLINK_IRAM applySegMaxLocked(const MlinkRateTab *t)
+static void MLINK_IRAM_RX applySegMaxLocked(const MlinkRateTab *t)
 {
     if (mlinkEp)
         mlinkEp->pol.segMax = segMaxForTab(t);
@@ -426,7 +434,7 @@ static void applySegMax()
     MLINK_UNLOCK();
 }
 
-void MLINK_IRAM MlinkSelectRate(uint8_t rateIdx)
+void MLINK_IRAM_RX MlinkSelectRate(uint8_t rateIdx)
 {
     MLINK_LOCK();
     MlinkRateTab *t = findTab(rateIdx);
@@ -463,7 +471,7 @@ void MlinkSetAirParams(uint8_t rateIdx, uint8_t enumRate, uint8_t sf, uint8_t cr
 #endif
 }
 
-void MLINK_IRAM MlinkCancelSwitch()
+void MLINK_IRAM_RX MlinkCancelSwitch()
 {
 #if defined(MLINK_BENCH_NO_CANCEL)
     return;
@@ -483,7 +491,7 @@ bool MLINK_IRAM MlinkPeerSupports1625() { return peerCap1625; }
 void MlinkResetPeerCaps() { peerCap1625 = false; peerNeedFullGrant = false; }
 bool MLINK_IRAM MlinkLastUplinkNotMlink() { return txLastSync; }
 
-void MLINK_IRAM MlinkTxSkipped()
+void MLINK_IRAM_RX MlinkTxSkipped()
 {
     // like a SYNC: the RX hears no announcement, so it uses gDef next frame, and its next "got your last" is not about
     // our last MLINK packet (the previous downlink answered that one already)
@@ -493,7 +501,7 @@ void MLINK_IRAM MlinkTxSkipped()
     MLINK_UNLOCK();
 }
 
-uint8_t MLINK_IRAM MlinkSyncPadLen()
+uint8_t MLINK_IRAM_RX MlinkSyncPadLen()
 {
     // a SYNC carries no announcement: the RX will use gDef next frame, so must we. Padded to the frame's uplink
     // window on purpose: a 14 B SYNC (2026-12-02 bench, AX12 -> SuperP) left the RX tentative at LQ ~5 for minutes,
@@ -507,13 +515,13 @@ uint8_t MLINK_IRAM MlinkSyncPadLen()
     return l < 14 ? 14 : l;
 }
 
-int32_t MLINK_IRAM MlinkPfdSlackUs(uint8_t rxLen, bool plain)
+int32_t MLINK_IRAM_RX MlinkPfdSlackUs(uint8_t rxLen, bool plain)
 {
     // tock = next uplink start - TOCK_LEAD; the uplink started ToA(len) before RX_DONE
     return (int32_t)cur->frameUs - (int32_t)toaUs(cur, rxLen, plain) - MLINK_TOCK_LEAD_US;
 }
 
-uint32_t MLINK_IRAM MlinkRxNextTickOffsetUs()
+uint32_t MLINK_IRAM_RX MlinkRxNextTickOffsetUs()
 {
     // called at the tick of frame k, after the downlink went out: plan frame k+1 (uplink k carried its grant)
     MLINK_LOCK();
@@ -529,7 +537,7 @@ uint32_t MLINK_IRAM MlinkRxNextTickOffsetUs()
     return off > 1000 ? (uint32_t)off : 1000;
 }
 
-uint32_t MLINK_IRAM MlinkToaUs(uint8_t len, bool plain) { return toaUs(cur, len, plain); }
+uint32_t MLINK_IRAM_RX MlinkToaUs(uint8_t len, bool plain) { return toaUs(cur, len, plain); }
 uint8_t MlinkMaxLen() { return cur->maxLen; }
 uint32_t MLINK_IRAM MlinkFrameUs() { return cur->frameUs; }
 
@@ -567,7 +575,7 @@ bool MlinkTxScheduleSwitch(uint8_t rateIdx, uint32_t nonceNow, uint8_t inFrames)
     return true;
 }
 
-int16_t MLINK_IRAM MlinkSwitchDue(uint32_t nonce)
+int16_t MLINK_IRAM_RX MlinkSwitchDue(uint32_t nonce)
 {
     // nonce = the frame about to start; returns the rate to switch to now, or -1.
     // Signed wrap-safe comparison so a skipped nonce (e.g. during config commit) fires instead of wedging 255 frames.
@@ -593,7 +601,7 @@ MlinkSwStats MlinkSwitchStats() { return MlinkSwStats{swSched, swIgnored, swAppl
 // bench loss injection (TX): uplinks are not transmitted / downlinks discarded with this probability
 static volatile uint8_t injLossPct = 0;
 [[maybe_unused]] static uint32_t injRng = 0x12345678; // unused in a release build (no loss injection)
-bool MLINK_IRAM MlinkInjectLoss()
+bool MLINK_IRAM_RX MlinkInjectLoss()
 {
 #if !MLINK_LOCAL_CMDS
     return false;
