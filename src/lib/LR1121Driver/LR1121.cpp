@@ -336,7 +336,7 @@ void LR1121Driver::SetDioAsRfSwitch()
     hal.WriteCommand(LR11XX_SYSTEM_SET_DIO_AS_RF_SWITCH_OC, switchbuf, sizeof(switchbuf), SX12XX_Radio_All);
 }
 
-void LR1121Driver::CorrectRegisterForSF6(uint8_t sf, SX12XX_Radio_Number_t radioNumber)
+void ICACHE_RAM_ATTR LR1121Driver::CorrectRegisterForSF6(uint8_t sf, SX12XX_Radio_Number_t radioNumber)
 {
     // 8.3.1 SetModulationParams
     // - SF6 can be made compatible with the SX127x family in implicit mode via a register setting.
@@ -673,6 +673,8 @@ void ICACHE_RAM_ATTR LR1121Driver::TXnb(uint8_t *data, const bool sendGeminiBuff
 
     if (radioNumber == SX12XX_Radio_NONE)
     {
+        TxLen = 0;
+        TxCr = 0;
         SetMode(fallBackMode, SX12XX_Radio_All);
         return;
     }
@@ -722,19 +724,44 @@ void ICACHE_RAM_ATTR LR1121Driver::TXnb(uint8_t *data, const bool sendGeminiBuff
     }
     TxCr = 0;
 
-    // payload + 3 zero bytes for the 24-bit timeout; above 61 B SPIEx sends it in pieces with CS held
-    WORD_ALIGNED_ATTR uint8_t outBuffer[WORD_PADDED(RXBuffSize + 3) > 32 ? WORD_PADDED(RXBuffSize + 3) : 32] = {0};
-    const uint8_t length = txLen + 3;
+    // static: TXnb runs from a single timer ISR; keep up to ~200 B off the ESP32 ISR stack.
+    static_assert(RXBuffSize <= 250, "LR1121 WriteCommand length is uint8_t");
+    static WORD_ALIGNED_ATTR uint8_t outBuffer[WORD_PADDED(RXBuffSize + 3) > 32 ? WORD_PADDED(RXBuffSize + 3) : 32];
     codec->encode(outBuffer, data, txLen);
-    if (sendGeminiBuffer)
+    if (explicitHeader)
     {
-        hal.WriteCommand(LR11XX_RADIO_WRITE_BUFFER8_SET_TX, outBuffer, length, SX12XX_Radio_1);
-        codec->encode(outBuffer, dataGemini, txLen);
-        hal.WriteCommand(LR11XX_RADIO_WRITE_BUFFER8_SET_TX, outBuffer, length, SX12XX_Radio_2);
+        // Write both FIFOs before asserting TX together (H3): sequential WRITE_BUFFER8_SET_TX on a 128-192 B
+        // packet skews Radio 1 ahead of Radio 2 by ~80-120 us so Radio 1's TX_DONE -> RXnb() aborts Packet B's tail.
+        if (sendGeminiBuffer)
+        {
+            hal.WriteCommand(LR11XX_REGMEM_WRITE_BUFFER8_OC, outBuffer, txLen, SX12XX_Radio_1);
+            codec->encode(outBuffer, dataGemini, txLen);
+            hal.WriteCommand(LR11XX_REGMEM_WRITE_BUFFER8_OC, outBuffer, txLen, SX12XX_Radio_2);
+            SetMode(LR1121_MODE_TX, SX12XX_Radio_All);
+        }
+        else
+        {
+            hal.WriteCommand(LR11XX_REGMEM_WRITE_BUFFER8_OC, outBuffer, txLen, radioNumber);
+            SetMode(LR1121_MODE_TX, radioNumber);
+        }
     }
     else
     {
-        hal.WriteCommand(LR11XX_RADIO_WRITE_BUFFER8_SET_TX, outBuffer, length, radioNumber);
+        // payload + 3 zero bytes for the 24-bit timeout
+        outBuffer[txLen] = 0;
+        outBuffer[txLen + 1] = 0;
+        outBuffer[txLen + 2] = 0;
+        const uint8_t length = txLen + 3;
+        if (sendGeminiBuffer)
+        {
+            hal.WriteCommand(LR11XX_RADIO_WRITE_BUFFER8_SET_TX, outBuffer, length, SX12XX_Radio_1);
+            codec->encode(outBuffer, dataGemini, txLen);
+            hal.WriteCommand(LR11XX_RADIO_WRITE_BUFFER8_SET_TX, outBuffer, length, SX12XX_Radio_2);
+        }
+        else
+        {
+            hal.WriteCommand(LR11XX_RADIO_WRITE_BUFFER8_SET_TX, outBuffer, length, radioNumber);
+        }
     }
 #ifdef DEBUG_LLCC68_OTA_TIMING
     beginTX = micros();

@@ -193,6 +193,9 @@ void SX1280Driver::Config(uint8_t bw, uint8_t sf, uint8_t cr, uint32_t regfreq,
 {
     const uint8_t mode = RadioBandMod::isFLRC(modulation) ? SX1280_PACKET_TYPE_FLRC : SX1280_PACKET_TYPE_LORA;
     explicitHeader = false;
+    txCrSwapped = false;
+    TxCr = 0;
+    TxLen = 0;
 
     PayloadLength = _PayloadLength;
     IQinverted = InvertIQ;
@@ -261,7 +264,7 @@ void ICACHE_RAM_ATTR SX1280Driver::CommitOutputPower()
     hal.WriteCommand(SX1280_RADIO_SET_TXPARAMS, buf, sizeof(buf), SX12XX_Radio_All);
 }
 
-void SX1280Driver::SetMode(SX1280_RadioOperatingModes_t OPmode, SX12XX_Radio_Number_t radioNumber)
+void ICACHE_RAM_ATTR SX1280Driver::SetMode(SX1280_RadioOperatingModes_t OPmode, SX12XX_Radio_Number_t radioNumber)
 {
     /*
     Comment out since it is difficult to keep track of dual radios.
@@ -381,6 +384,9 @@ void ICACHE_RAM_ATTR SX1280Driver::ReconfigLoRaMlink(uint8_t bw, uint8_t sf, uin
     ConfigModParamsLoRa(bw, sf, cr);
     PayloadLength = payloadLen;
     explicitHeader = true;
+    txCrSwapped = false;
+    TxCr = 0;
+    TxLen = 0;
     SetPacketParamsLoRa(preamble, SX1280_LORA_PACKET_VARIABLE_LENGTH, IQinverted);
 }
 
@@ -540,6 +546,8 @@ void ICACHE_RAM_ATTR SX1280Driver::TXnb(uint8_t * data, bool sendGeminiBuffer, u
         benchTxTimeout++;
 #endif
         DBGLN("Timeout!");
+        TxLen = 0;
+        TxCr = 0;
         SetMode(fallBackMode, SX12XX_Radio_All);
         ClearIrqStatus(SX1280_IRQ_RADIO_ALL, SX12XX_Radio_All);
         TXnbISR();
@@ -548,6 +556,8 @@ void ICACHE_RAM_ATTR SX1280Driver::TXnb(uint8_t * data, bool sendGeminiBuffer, u
 
     if (radioNumber == SX12XX_Radio_NONE)
     {
+        TxLen = 0;
+        TxCr = 0;
         instance->SetMode(fallBackMode, SX12XX_Radio_All);
         return;
     }

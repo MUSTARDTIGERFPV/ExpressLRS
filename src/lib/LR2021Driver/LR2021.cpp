@@ -748,6 +748,8 @@ void ICACHE_RAM_ATTR LR2021Driver::TXnb(uint8_t *data, const bool sendGeminiBuff
     transmittingRadio = radioNumber;
     if (radioNumber == SX12XX_Radio_NONE)
     {
+        TxLen = 0;
+        TxCr = 0;
         SetMode(fallBackMode, SX12XX_Radio_All);
         return;
     }
@@ -797,8 +799,9 @@ void ICACHE_RAM_ATTR LR2021Driver::TXnb(uint8_t *data, const bool sendGeminiBuff
     }
     TxCr = 0;
 
-    // above 62 B SPIEx sends the FIFO write in pieces with CS held
-    WORD_ALIGNED_ATTR uint8_t outBuffer[WORD_PADDED(RXBuffSize) > 32 ? WORD_PADDED(RXBuffSize) : 32] = {0};
+    // above 62 B SPIEx sends the FIFO write in pieces with CS held; static keeps it off the ISR stack
+    static_assert(RXBuffSize <= 250, "LR2021 WriteCommand length is uint8_t");
+    static WORD_ALIGNED_ATTR uint8_t outBuffer[WORD_PADDED(RXBuffSize) > 32 ? WORD_PADDED(RXBuffSize) : 32];
     codec->encode(outBuffer, data, txLen);
     if (sendGeminiBuffer)
     {
