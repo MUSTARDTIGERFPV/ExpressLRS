@@ -23,6 +23,8 @@ static inline void ICACHE_RAM_ATTR spiExKeepCs(spi_dev_t *spi, bool keep)
 
 void ICACHE_RAM_ATTR SPIExClass::_transfer(uint8_t cs_mask, uint8_t *data, uint32_t size, bool reading)
 {
+    if (size == 0)
+        return;
 #if defined(PLATFORM_ESP32)
     spi_dev_t *spi = *(reinterpret_cast<spi_dev_t**>(bus()));
     // wait for SPI to become non-busy

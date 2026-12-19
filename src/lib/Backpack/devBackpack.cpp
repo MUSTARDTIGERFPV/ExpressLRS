@@ -384,6 +384,8 @@ void sendMAVLinkRawToBackpack(const uint8_t *data, uint16_t len)
 {
     if (config.GetBackpackDisable() || config.GetBackpackTlmMode() == BACKPACK_TELEM_MODE_OFF)
         return;
+    if (BackpackOrLogStrm->availableForWrite() < (int)len)
+        return;
     BackpackOrLogStrm->write(data, len);
 }
 

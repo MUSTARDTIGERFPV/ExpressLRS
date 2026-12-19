@@ -418,14 +418,16 @@ void SetRFLinkRate(uint8_t index, bool bindMode) // Set speed of RF link
         Radio.SetFrequencyReg(FHSSgetInitialGeminiFreq(), SX12XX_Radio_2, false);
     }
 
-    OtaUpdateSerializers(smWideOr8ch, ModParams->PayloadLength);
 #if defined(MLINK)
-    if (OtaIsMlink)
+    if (isMlinkRate(index))
     {
         MlinkInit(false);
         MlinkMrInit(isDualRadio());
         mlinkPrepareAll(ModParams);
     }
+#endif
+    OtaUpdateSerializers(smWideOr8ch, ModParams->PayloadLength);
+#if defined(MLINK)
     // frame mode places the tick (downlink) per frame; other rates keep it mid-interval
     hwTimer::setNextTickOffset(OtaIsMlink ? MlinkRxNextTickOffsetUs() : 0);
 #endif
@@ -588,24 +590,6 @@ bool ICACHE_RAM_ATTR HandleSendDataDl()
     WORD_ALIGNED_ATTR OTA_Packet_s otaPktGemini = {0};
     alreadyTLMresp = true;
     bool sendGeminiBuffer = false;
-
-#if defined(MLINK)
-    if (OtaIsMlink)
-    {
-        // static: this runs in the timer ISR (one caller, never reentered), keep 256 B off the ISR stack
-        static WORD_ALIGNED_ATTR uint8_t mpkt[RXBuffSize];
-        OTA_LinkStats_s ls;
-        LinkStatsToOta(&ls);
-        const uint8_t mlen = MlinkBuildDownlink(mpkt, (uint8_t *)&ls);
-        SX12XX_Radio_Number_t r = mlinkDownlinkRadio();
-        if (config.GetForceTlmOff())
-            r = SX12XX_Radio_NONE;
-        Radio.TxLen = mlen;
-        Radio.TxCr = MlinkPktCr();
-        Radio.TXnb(mpkt, false, mpkt, r);
-        return true;
-    }
-#endif
 
     bool tlmQueued = false;
     if (firmwareOptions.is_airport)
@@ -829,67 +813,78 @@ static void ICACHE_RAM_ATTR MlinkSendDownlinkFromTick()
 {
     // only once connected: while tentative the timer is not phase-locked yet, and a downlink sent from a misplaced
     // tick lands on top of the next uplink, which then starves the PFD of the packets it needs to lock
-    if (connectionState == connected && teamraceHasModelMatch)
+    if (connectionState == connected && teamraceHasModelMatch && !config.GetForceTlmOff())
     {
-        // static: this runs in the timer ISR (one caller, never reentered), keep 256 B off the ISR stack
-        static WORD_ALIGNED_ATTR uint8_t mpkt[RXBuffSize];
-        OTA_LinkStats_s ls;
-        LinkStatsToOta(&ls);
-#if defined(BENCH_STATS)
-        const int miss = (mlinkEp && !mlinkEp->gotSinceTx()) ? 1 : 0;
-        const uint32_t dt = micros() - benchTockUs;
-#endif
-        static WORD_ALIGNED_ATTR uint8_t mpktB[RXBuffSize];
-        bool hasB = false;
-        const uint8_t mlen = MlinkBuildDownlink(mpkt, (uint8_t *)&ls, isDualRadio() ? mpktB : nullptr, &hasB);
+        // Check LBT and radio eligibility BEFORE MlinkBuildDownlink so a blocked frame does not commit ARQ/PCR
+        // state, and never call Radio.TXnb(..., SX12XX_Radio_NONE) (which drops the radios into FS with no RXnb).
         SX12XX_Radio_Number_t r = mlinkDownlinkRadio();
         const uint8_t mr = MlinkMrMode();
 #if defined(MLINK_BENCH_DL_RADIO)
         r = (SX12XX_Radio_Number_t)MLINK_BENCH_DL_RADIO; // bench: downlinks on one radio
 #endif
-        if (config.GetForceTlmOff())
-            r = SX12XX_Radio_NONE;
-        // LBT (EU CE): the radios have listened on this frame's channel since the tock (at least 1 ms), so their RSSI
-        // is valid now. A busy radio sits this frame out: the ARQ resends, the TX counts a lost downlink.
-        SX12XX_Radio_Number_t lbtClear = SX12XX_Radio_NONE;
-        if (r != SX12XX_Radio_NONE)
-            lbtClear = LbtChannelIsClear(isDualRadio() ? SX12XX_Radio_All : SX12XX_Radio_1);
-#if defined(BENCH_STATS)
-        benchTkN[miss]++; benchTkSum[miss] += dt;
-        if (dt < benchTkMin[miss]) benchTkMin[miss] = dt;
-        if (dt > benchTkMax[miss]) benchTkMax[miss] = dt;
-        if (r == SX12XX_Radio_2) benchTkR2[miss]++;
-        benchTkCls = miss;
-#endif
-#if defined(BENCH_STATS)
-        benchC4 = (miss ? 0 : 2) + (benchDlSlot[1] != benchC4Def ? 1 : 0);
-        benchC4Def = benchDlSlot[1];
-        benchC4Start[benchC4] += micros() - benchTockUs;
-        benchC4Len[benchC4] += mlen;
-        benchTxStartRx = micros();
-#endif
-        if (mlen)
+        const SX12XX_Radio_Number_t lbtClear = r != SX12XX_Radio_NONE
+            ? LbtChannelIsClear(isDualRadio() ? SX12XX_Radio_All : SX12XX_Radio_1)
+            : SX12XX_Radio_NONE;
+        const SX12XX_Radio_Number_t prim = mlinkPrimaryRadio();
+        SX12XX_Radio_Number_t txMask = SX12XX_Radio_NONE;
+        bool allowB = false;
+        if (r != SX12XX_Radio_NONE && lbtClear != SX12XX_Radio_NONE)
         {
-            Radio.TxLen = mlen;
-            Radio.TxCr = MlinkPktCr();
-            if (r != SX12XX_Radio_NONE && hasB && lbtClear == SX12XX_Radio_All)
+            if (mr == MLINK_MR_SPEED && isDualRadio())
             {
-                // speed: A on whichever radio holds the primary frequency this hop, B on the other
-                if (mlinkPrimaryRadio() == SX12XX_Radio_1)
-                    Radio.TXnb(mpkt, true, mpktB, SX12XX_Radio_All);
+                if (lbtClear == SX12XX_Radio_All)
+                {
+                    txMask = SX12XX_Radio_All;
+                    allowB = true;
+                }
+                else if (lbtClear & prim)
+                    txMask = prim; // speed with one frequency busy: A alone on primary
+            }
+            else if (mr == MLINK_MR_REDUNDANCY && geminiMode)
+                txMask = lbtClear; // redundancy: the same packet on all clear frequencies
+            else if (r & lbtClear)
+                txMask = r;
+        }
+        if (txMask != SX12XX_Radio_NONE)
+        {
+            // static: this runs in the timer ISR (one caller, never reentered), keep buffers off the ISR stack
+            static WORD_ALIGNED_ATTR uint8_t mpkt[RXBuffSize];
+            static WORD_ALIGNED_ATTR uint8_t mpktB[RXBuffSize];
+            OTA_LinkStats_s ls;
+            LinkStatsToOta(&ls);
+#if defined(BENCH_STATS)
+            const int miss = (mlinkEp && !mlinkEp->gotSinceTx()) ? 1 : 0;
+            const uint32_t dt = micros() - benchTockUs;
+#endif
+            bool hasB = false;
+            const uint8_t mlen = MlinkBuildDownlink(mpkt, (uint8_t *)&ls, allowB ? mpktB : nullptr, &hasB);
+#if defined(BENCH_STATS)
+            benchTkN[miss]++; benchTkSum[miss] += dt;
+            if (dt < benchTkMin[miss]) benchTkMin[miss] = dt;
+            if (dt > benchTkMax[miss]) benchTkMax[miss] = dt;
+            if (r == SX12XX_Radio_2) benchTkR2[miss]++;
+            benchTkCls = miss;
+            benchC4 = (miss ? 0 : 2) + (benchDlSlot[1] != benchC4Def ? 1 : 0);
+            benchC4Def = benchDlSlot[1];
+            benchC4Start[benchC4] += micros() - benchTockUs;
+            benchC4Len[benchC4] += mlen;
+            benchTxStartRx = micros();
+#endif
+            if (mlen)
+            {
+                Radio.TxLen = mlen;
+                Radio.TxCr = MlinkPktCr();
+                if (hasB)
+                {
+                    // speed: A on whichever radio holds the primary frequency this hop, B on the other
+                    if (prim == SX12XX_Radio_1)
+                        Radio.TXnb(mpkt, true, mpktB, SX12XX_Radio_All);
+                    else
+                        Radio.TXnb(mpktB, true, mpkt, SX12XX_Radio_All);
+                }
                 else
-                    Radio.TXnb(mpktB, true, mpkt, SX12XX_Radio_All);
+                    Radio.TXnb(mpkt, false, mpkt, txMask);
             }
-            else if (r != SX12XX_Radio_NONE && hasB)
-            {
-                // speed with one frequency busy: A alone, if its frequency is clear (B waits for the ARQ)
-                const SX12XX_Radio_Number_t p = mlinkPrimaryRadio();
-                Radio.TXnb(mpkt, false, mpkt, (lbtClear & p) ? p : SX12XX_Radio_NONE);
-            }
-            else if (r != SX12XX_Radio_NONE && mr == MLINK_MR_REDUNDANCY && geminiMode)
-                Radio.TXnb(mpkt, false, mpkt, lbtClear); // redundancy: the same packet on both frequencies (the clear ones)
-            else
-                Radio.TXnb(mpkt, false, mpkt, (r & lbtClear) ? r : SX12XX_Radio_NONE);
         }
     }
     // a rate switch announced for the next frame: from the next alarm on the frame has the new length, the tables are
@@ -1139,6 +1134,13 @@ void LostConnection(bool resumeRx)
 void ICACHE_RAM_ATTR TentativeConnection(unsigned long now)
 {
     PFDloop.reset();
+#if defined(MLINK)
+    if (OtaIsMlink)
+    {
+        MlinkCancelSwitch();
+        mlinkRadioSwitchPending = -1;
+    }
+#endif
     setConnectionState(tentative);
     connectionHasModelMatch = false;
     ChannelDataReset();
@@ -1463,7 +1465,8 @@ bool ICACHE_RAM_ATTR ProcessRFPacket(SX12xxDriverCommon::rx_status const status)
 #else
     const bool benchDrop = false;
 #endif
-    if (benchDrop || (isMlinkPkt ? !MlinkCrcOk(Radio.RXdataBuffer, Radio.RXdataLength) : !OtaValidatePacketCrc(otaPktPtr)))
+    if (benchDrop || (isMlinkPkt ? (Radio.RXdataLength < 17 || !MlinkCrcOk(Radio.RXdataBuffer, Radio.RXdataLength))
+                                 : ((OtaIsMlink && Radio.RXdataLength < OTA8_PACKET_SIZE) || !OtaValidatePacketCrc(otaPktPtr))))
 #else
     if (!OtaValidatePacketCrc(otaPktPtr))
 #endif
@@ -1487,6 +1490,7 @@ bool ICACHE_RAM_ATTR ProcessRFPacket(SX12xxDriverCommon::rx_status const status)
     // frame mode: the tock lands just before the next uplink (after our own downlink), from this uplink's start
     if (OtaIsMlink)
         slack = MlinkPfdSlackUs(Radio.RXdataLength, isMlinkPkt && (Radio.RXdataBuffer[0] & 0x80));
+    if (!(OtaIsMlink && mlinkSlotsGot)) // speed mode: do not let the second slot overwrite the first slot's phase
 #endif
     PFDloop.extEvent(beginProcessing + slack);
 #if defined(BENCH_STATS) && defined(MLINK)
@@ -1504,8 +1508,8 @@ bool ICACHE_RAM_ATTR ProcessRFPacket(SX12xxDriverCommon::rx_status const status)
 #if defined(MLINK)
         // an MLINK packet has its own CRC (the OTA one always failed, so the second radio never counted: no RSSI 2,
         // no strongest-radio choice for the downlink, no FEI from the other radio)
-        const bool secondOk = isMlinkPkt ? MlinkCrcOk(Radio.RXdataBufferSecond, Radio.RXdataLengthSecond)
-                                         : OtaValidatePacketCrc(otaPktPtrSecond);
+        const bool secondOk = isMlinkPkt ? (Radio.RXdataLengthSecond >= 17 && MlinkCrcOk(Radio.RXdataBufferSecond, Radio.RXdataLengthSecond))
+                                         : ((!OtaIsMlink || Radio.RXdataLengthSecond >= OTA8_PACKET_SIZE) && OtaValidatePacketCrc(otaPktPtrSecond));
 #else
         const bool secondOk = OtaValidatePacketCrc(otaPktPtrSecond);
 #endif
@@ -2158,11 +2162,12 @@ static void cycleRfMode(unsigned long now)
 
         // Skip unsupported modes for hardware with only a single LR1121 or with a single RF path
         // (MLINK: a MAVLink RX only scans the MLINK rates, every other RX only the others)
-        while (!isSupportedRFRate(scanIndex % RATE_MAX)
+        uint8_t tried = 0;
+        while (tried++ < RATE_MAX && (!isSupportedRFRate(scanIndex % RATE_MAX)
 #if defined(MLINK)
                || ((config.GetSerialProtocol() == PROTOCOL_MAVLINK) != isMlinkRate(scanIndex % RATE_MAX))
 #endif
-               )
+               ))
         {
             DBGLN("Skip %u", get_elrs_airRateConfig(scanIndex % RATE_MAX)->interval);
             scanIndex++;
@@ -2659,6 +2664,17 @@ void loop()
         LastSyncPacket = now;           // reset this variable to stop rf mode switching and add extra time
         RFmodeLastCycled = now;         // reset this variable to stop rf mode switching and add extra time
     }
+
+#if defined(MLINK) && defined(Regulatory_Domain_EU_CE_2400)
+    {
+        static uint8_t lbtRate = 0xFF;
+        if (OtaIsMlink && ExpressLRS_currAirRate_Modparams->index != lbtRate)
+        {
+            lbtRate = ExpressLRS_currAirRate_Modparams->index;
+            LbtEnableIfRequired();
+        }
+    }
+#endif
 
     uint32_t rxLockTimeoutMs = ExpressLRS_currAirRate_RFperfParams->RxLockTimeoutMs;
 #if defined(MLINK)

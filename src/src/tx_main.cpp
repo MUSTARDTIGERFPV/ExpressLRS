@@ -87,7 +87,7 @@ static volatile uint32_t mlinkFrames = 0, mlinkDlA = 0, mlinkAckGot = 0;
 #endif
 static uint32_t LinkStatsLastReported_Ms = 0;
 static uint32_t RxDisconnected_Ms = 0;
-static bool commitInProgress = false;
+static volatile bool commitInProgress = false;
 
 LQCALC<100> LqTQly;
 #if defined(BENCH_STATS)
@@ -150,7 +150,7 @@ uint8_t txMultiRadioMode()
 }
 #endif
 
-static bool inGeminiMode()
+static bool ICACHE_RAM_ATTR inGeminiMode()
 {
 #if defined(MLINK)
     // MLINK has its own multi-radio selector (off / redundancy / speed): both of the latter use the second frequency
@@ -335,7 +335,7 @@ static bool ICACHE_RAM_ATTR ProcessDownlinkPacket(SX12xxDriverCommon::rx_status 
   {
     uint8_t * const pkt = Radio.RXdataBuffer;
     const uint8_t len = Radio.RXdataLength;
-    if (len == OTA8_PACKET_SIZE || !MlinkCrcOk(pkt, len))
+    if (len < 11 || len == OTA8_PACKET_SIZE || !MlinkCrcOk(pkt, len))
     {
 #if defined(BENCH_STATS)
       if (len == OTA8_PACKET_SIZE) benchDlBadLen++; else benchDlCrc++;
@@ -350,7 +350,7 @@ static bool ICACHE_RAM_ATTR ProcessDownlinkPacket(SX12xxDriverCommon::rx_status 
     // (which also blinded the auto-rate policy: a faster rate never looked viable)
     Radio.CheckForSecondPacket();
     // hardware CRC is off: a second radio's packet only counts (RSSI 2, strongest radio) if our CRC passes
-    if (Radio.hasSecondRadioGotData && !MlinkCrcOk(Radio.RXdataBufferSecond, Radio.RXdataLengthSecond))
+    if (Radio.hasSecondRadioGotData && (Radio.RXdataLengthSecond < 11 || !MlinkCrcOk(Radio.RXdataBufferSecond, Radio.RXdataLengthSecond)))
       Radio.hasSecondRadioGotData = false;
     Radio.GetLastPacketStats();
     linkStats.downlink_SNR = SNR_DESCALE(Radio.LastPacketSNRRaw);
@@ -530,7 +530,7 @@ expresslrs_tlm_ratio_e ICACHE_RAM_ATTR UpdateTlmRatioEffective()
   return retVal;
 }
 
-uint8_t txConfiguredRate();
+uint8_t ICACHE_RAM_ATTR txConfiguredRate();
 
 void ICACHE_RAM_ATTR GenerateSyncPacketData(OTA_Sync_s * const syncPtr)
 {
@@ -576,7 +576,7 @@ void ICACHE_RAM_ATTR GenerateSyncPacketData(OTA_Sync_s * const syncPtr)
 // The rate to run from the config. MAVLink link mode is MLINK: it starts on the rendezvous rung and auto-rate is
 // the only thing that moves it. The stored rate belongs to Normal mode and is kept for when the user goes back
 // (an MLINK rung stored by an older build falls back to 250 Hz).
-uint8_t txConfiguredRate()
+uint8_t ICACHE_RAM_ATTR txConfiguredRate()
 {
 #if defined(MLINK)
   if (config.GetLinkMode() == TX_MAVLINK_MODE && mlinkRendezvousRate() != 0xFF)
@@ -1054,9 +1054,8 @@ void SetRFLinkRate(uint8_t index) // Set speed of RF link
   FHSSsetCurrIndex(0);
   OtaNonce = 0;
 
-  OtaUpdateSerializers(newSwitchMode, ModParams->PayloadLength);
 #if defined(MLINK)
-    if (OtaIsMlink)
+    if (isMlinkRate(index))
     {
         MlinkInit(true);
         MlinkMrInit(isDualRadio());
@@ -1064,6 +1063,7 @@ void SetRFLinkRate(uint8_t index) // Set speed of RF link
         mlinkPrepareAll(ModParams);
     }
 #endif
+  OtaUpdateSerializers(newSwitchMode, ModParams->PayloadLength);
   DataUlSender.setMaxPackageIndex(ELRS_MSP_MAX_PACKAGES);
   DataDlReceiver.setMaxPackageIndex(OtaIsFullRes ? ELRS8_DATA_DL_MAX_PACKAGES : ELRS4_DATA_DL_MAX_PACKAGES);
 
@@ -1125,7 +1125,13 @@ void ICACHE_RAM_ATTR SendRCdataToRF()
   // slot is always 0): there every frame is a sync spam slot, or a model match / switch mode change never got its
   // SYNCs out and waited for the regular ones on the sync channel (one pass per FHSS cycle, 12 s at M150).
   const bool syncSpamSlot = NonceFHSSresult == 1 || NonceFHSSresult == 2 || ExpressLRS_currAirRate_Modparams->FHSShopInterval == 1;
-  if ((syncSpamCounter || (syncSpamCounterAfterRateChange && FHSSonSyncChannel())) && syncSpamSlot)
+#if defined(MLINK)
+  // Do not let syncSpamCounter swallow a pending rate-switch 'R' announcement (only 5 frames on M150).
+  const bool mlinkAnnPending = OtaIsMlink && MlinkPendingSwitch() >= 0;
+#else
+  const bool mlinkAnnPending = false;
+#endif
+  if (!mlinkAnnPending && (syncSpamCounter || (syncSpamCounterAfterRateChange && FHSSonSyncChannel())) && syncSpamSlot)
   {
     otaPkt.std.type = PACKET_TYPE_SYNC;
     GenerateSyncPacketData(OtaIsFullRes ? &otaPkt.full.sync.sync : &otaPkt.std.sync);
@@ -1210,7 +1216,13 @@ void ICACHE_RAM_ATTR SendRCdataToRF()
 
   SX12XX_Radio_Number_t transmittingRadio = SX12XX_Radio_All;
 
-  if (isDualRadio())
+  if (isDualRadio()
+#if defined(MLINK)
+      // MLINK repurposes config.GetAntennaMode() for Multi-Radio {Off, Redundancy, Speed}; keep SX12XX_Radio_All
+      // so SYNCs go on primary+gemini, LBT ANDs against both radios, and Off keeps diversity TX selection.
+      && !OtaIsMlink
+#endif
+  )
   {
     // Single antenna modes: tx on one antenna, and true diversity rx for tlm reception.
     switch (config.GetAntennaMode())
@@ -1277,6 +1289,7 @@ void ICACHE_RAM_ATTR SendRCdataToRF()
 #endif
       Radio.TxLen = mlinkLen;
       Radio.TxCr = MlinkPktCr();
+      mlinkFrames++;
 #if defined(MLINK_BENCH_BURST)
 #if !defined(MLINK_BENCH_LINKRADIO) || MLINK_BENCH_LINKRADIO == 1
       transmittingRadio = SX12XX_Radio_1; // radio 2 is the co-located burst source
@@ -1309,6 +1322,7 @@ void ICACHE_RAM_ATTR SendRCdataToRF()
       memset(mlinkPkt, 0, sizeof(mlinkPkt));
       memcpy(mlinkPkt, &otaPkt, OTA8_PACKET_SIZE);
       Radio.TxLen = MlinkSyncPadLen(); // fits this frame's uplink window
+      Radio.TxCr = 0;
 #if defined(BENCH_STATS)
       benchTxStartUs = micros();
       benchTxLen = Radio.TxLen;
@@ -1367,7 +1381,6 @@ void ICACHE_RAM_ATTR timerCallback()
     if (!InBindingMode)
     {
       OtaNonce++;
-      mlinkFrames++;
     }
     {
       // seamless rate switch announced in the last uplinks: this frame is the first at the new rate
@@ -1553,6 +1566,11 @@ static void CheckConfigChangePending()
     // Keep transmitting sync packets until the spam counter runs out
     if (syncSpamCounter > 0)
       return;
+#if defined(MLINK)
+    // Wait for a pending seamless rate switch to finish so commitInProgress cannot skip its boundary.
+    if (OtaIsMlink && MlinkPendingSwitch() >= 0)
+      return;
+#endif
 
     // wait until no longer transmitting
     while (busyTransmitting);
@@ -1573,6 +1591,8 @@ static void CheckConfigChangePending()
 
 bool ICACHE_RAM_ATTR RXdoneISR(SX12xxDriverCommon::rx_status const status)
 {
+  if (commitInProgress)
+    return false;
   // busyTransmitting is required here to prevent accidental rxdone IRQs due to interference triggering RXdoneISR.
 #if defined(MLINK)
   // multi-radio speed: the other slot's packet (B after A or A after B) is new data, not a diversity copy
@@ -1909,7 +1929,10 @@ static void HandleUARTin()
     {
 #if defined(MLINK)
       if (OtaIsMlink)
-        MlinkSerialIn(buf, size);
+      {
+        static MlinkMav mavUsb;
+        mavUsb.parse(buf, size, [](const uint8_t *f, uint16_t fl) { MlinkSerialIn(f, fl); });
+      }
       else
 #endif
       {
@@ -1940,7 +1963,11 @@ static void HandleUARTin()
       {
 #if defined(MLINK)
         if (OtaIsMlink)
-          MlinkSerialIn(buf, size);
+        {
+          // Separate parser from TxUSB so interleaved USB + backpack MAVLink frames cannot corrupt each other.
+          static MlinkMav mavBp;
+          mavBp.parse(buf, size, [](const uint8_t *f, uint16_t fl) { MlinkSerialIn(f, fl); });
+        }
         else
 #endif
         {
@@ -2363,7 +2390,11 @@ void loop()
         SetRFLinkRate(meet);
         // the TX hops before each uplink: start one step before the sync channel, so the very first frame is a SYNC
         // where the RX is parked (otherwise the first pass comes 80 hops later: 12 s at M150)
+        const bool wasRun = hwTimer::running;
+        if (wasRun) hwTimer::stop();
         FHSSsetCurrIndex(FHSSgetSequenceCount() - 1);
+        OtaNonce = 0;
+        if (wasRun) hwTimer::resume();
         rdvArmMs = nowMs;
       }
       else if (OtaIsMlink && connectionState == disconnected && ExpressLRS_currAirRate_Modparams->index == meet &&
@@ -2376,8 +2407,11 @@ void loop()
         // still nobody: the first SYNC may have gone into the same fade. Visit the sync channel again (a SYNC at
         // least every MLINK_RDV_REARM_MS instead of once per FHSS cycle; 6 s keeps the sync channel's dwell near the
         // 0.4 s per 32 s hopping limit with ~50 ms SYNCs). Same start as a rate set: nonce 0, one hop before sync.
+        const bool wasRun = hwTimer::running;
+        if (wasRun) hwTimer::stop();
         FHSSsetCurrIndex(FHSSgetSequenceCount() - 1);
         OtaNonce = 0;
+        if (wasRun) hwTimer::resume();
         rdvArmMs = nowMs;
       }
     }

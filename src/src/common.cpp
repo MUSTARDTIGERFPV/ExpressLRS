@@ -295,7 +295,7 @@ bool ICACHE_RAM_ATTR isMlinkRate(uint8_t index)
     return m->PayloadLength > 13 && RadioBandMod::isB2G4(m->radio_type) && !RadioBandMod::isFLRC(m->radio_type);
 }
 
-uint8_t mlinkRendezvousRate()
+uint8_t ICACHE_RAM_ATTR mlinkRendezvousRate()
 {
     uint8_t best = 0xFF;
     for (uint8_t i = 0; i < RATE_MAX; i++)

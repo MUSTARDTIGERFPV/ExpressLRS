@@ -100,7 +100,11 @@ public:
      * Change the interval from the NEXT alarm on, without touching the alarm already armed (ISR-safe; MLINK seamless
      * rate switch: the current frame finishes at the old length).
      */
+#if defined(PLATFORM_ESP32) && !defined(TARGET_TX)
+    static void setIntervalNoAlarm(uint32_t us);
+#else
     static ICACHE_RAM_ATTR void inline setIntervalNoAlarm(uint32_t us) { HWtimerInterval = us * TICKS_PER_US_RX; }
+#endif
 
     static volatile bool running;
     static volatile bool isTick;

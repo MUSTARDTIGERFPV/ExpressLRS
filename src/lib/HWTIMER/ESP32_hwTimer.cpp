@@ -112,6 +112,22 @@ static inline uint32_t ICACHE_RAM_ATTR alarmTicks(int32_t ticks)
     }
     return (uint32_t)ticks;
 }
+
+void ICACHE_RAM_ATTR hwTimer::setIntervalNoAlarm(uint32_t us)
+{
+    // Caller holds isrMutex (called from hwTimer::callbackTick). Clear stale carry, clamp PhaseShift to the new
+    // quarter-frame, and rescale per-frame FreqOffset so jumping e.g. 150 -> 20 ms cannot collapse frames.
+    const uint32_t oldInterval = HWtimerInterval;
+    const uint32_t newInterval = us * HWTIMER_TICKS_PER_US;
+    HWtimerInterval = newInterval;
+    alarmCarry = 0;
+    const int32_t lim = (int32_t)(newInterval >> 2);
+    if (PhaseShift < -lim)
+        PhaseShift = -lim;
+    else if (PhaseShift > lim)
+        PhaseShift = lim;
+    FreqOffset = oldInterval ? (int32_t)(((int64_t)FreqOffset * newInterval) / oldInterval) : 0;
+}
 #endif
 
 void ICACHE_RAM_ATTR hwTimer::callback(void)

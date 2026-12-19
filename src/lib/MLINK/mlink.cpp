@@ -10,10 +10,17 @@
 #define MLINK_DRAM_ATTR
 #endif
 #endif
+#ifndef MLINK_IRAM_ATTR
+#if defined(PLATFORM_ESP32) && defined(IRAM_ATTR)
+#define MLINK_IRAM_ATTR IRAM_ATTR
+#else
+#define MLINK_IRAM_ATTR
+#endif
+#endif
 #include "mlink_msgtable.h"
 
 // ---------------- helpers ----------------
-uint16_t MlinkMav::crc(const uint8_t *d, uint16_t n, uint16_t c)
+uint16_t MLINK_IRAM_ATTR MlinkMav::crc(const uint8_t *d, uint16_t n, uint16_t c)
 {
     for (uint16_t i = 0; i < n; i++)
     {

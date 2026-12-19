@@ -1057,8 +1057,11 @@ void TXModuleEndpoint::updateParameters()
   LUA_FIELD_VISIBLE(luaTlmRate, !isMavlinkMode);
   LUA_FIELD_VISIBLE(luaSwitch, !isMavlinkMode);
   LUA_FIELD_VISIBLE(luaAntenna, !isMavlinkMode);
-  LUA_FIELD_VISIBLE(luaMultiRadio, isMavlinkMode);
-  setTextSelectionValue(&luaMultiRadio, txMultiRadioMode());
+  if (isDualRadio())
+  {
+    LUA_FIELD_VISIBLE(luaMultiRadio, isMavlinkMode);
+    setTextSelectionValue(&luaMultiRadio, txMultiRadioMode());
+  }
 #endif
   updateModelID();
   setTextSelectionValue(&luaModelMatch, (uint8_t)config.GetModelMatch());
