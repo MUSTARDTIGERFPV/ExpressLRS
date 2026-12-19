@@ -161,6 +161,7 @@ static bool ICACHE_RAM_ATTR inGeminiMode()
 }
 #if defined(MLINK)
 static uint8_t mlinkSlotsGot = 0; // multi-radio speed: packet slots (A/B) received this frame
+static volatile int16_t mlinkDnRssiQ = 0; // Q2 (4x dBm) 1/4 EWMA of best downlink RSSI; 0 = uninitialised
 #endif
 
 void switchDiversityAntennas()
@@ -360,6 +361,12 @@ static bool ICACHE_RAM_ATTR ProcessDownlinkPacket(SX12xxDriverCommon::rx_status 
 #if defined(BENCH_STATS)
     mlinkBenchApplyPath(((OTA_LinkStats_s *)(pkt + 1))->SNR);
 #endif
+    {
+      const int8_t r1 = (int8_t)linkStats.downlink_RSSI_1, r2 = (int8_t)linkStats.downlink_RSSI_2;
+      const int8_t bestDn = !r1 ? r2 : !r2 ? r1 : (r1 > r2 ? r1 : r2);
+      if (bestDn)
+        mlinkDnRssiQ = mlinkDnRssiQ ? (int16_t)(mlinkDnRssiQ - (mlinkDnRssiQ >> 2) + bestDn) : (int16_t)(bestDn << 2);
+    }
     mlinkSlotsGot |= (pkt[0] & 0x10) ? 2 : 1;
     // after a SYNC frame the RX's "got your last" bit says nothing about our MLINK uplinks (the RX does not feed a
     // SYNC to the endpoint): keep that downlink out of the auto-rate ack counts, like the per-packet CR feedback
@@ -796,6 +803,7 @@ static void mlinkAutoRate(uint32_t now)
   if (connectionState != connected)
   {
     connectedSince = 0;
+    mlinkDnRssiQ = 0;
     // a switch announced into a link that then dropped never happened: the RX meets us on the rendezvous rung
     if (MlinkPendingSwitch() >= 0)
       MlinkCancelSwitch();
@@ -844,7 +852,8 @@ static void mlinkAutoRate(uint32_t now)
     const int8_t a = (int8_t)r1, b = (int8_t)r2;
     return !a ? b : !b ? a : std::max(a, b);
   };
-  const int8_t dn = best(linkStats.downlink_RSSI_1, linkStats.downlink_RSSI_2);
+  const int16_t dnQ = mlinkDnRssiQ;
+  const int8_t dn = dnQ ? (int8_t)((dnQ + 2) >> 2) : best(linkStats.downlink_RSSI_1, linkStats.downlink_RSSI_2);
   const int8_t up = best(linkStats.uplink_RSSI_1, linkStats.uplink_RSSI_2);
   const int rssi = std::min<int>(dn ? dn : -127, up ? up : -127);
   uint8_t lq = std::min(linkStats.downlink_Link_quality, linkStats.uplink_Link_quality);
@@ -944,6 +953,12 @@ static void mlinkAutoRate(uint32_t now)
   benchArRssi = rssi; benchArMargin = margin; benchArLq = lq;
   benchArUpMargin = pos > 0 ? rssi - get_elrs_RFperfParams(order[pos - 1])->RXsensitivity : -999;
 #endif
+  static uint32_t lastDlSeen = 0, lastFrSeen = 0;
+  const uint32_t curDl = LastTLMpacketRecv_Ms, curFr = mlinkFrames;
+  const bool newDl = curDl != lastDlSeen;
+  const bool newFr = curFr != lastFrSeen;
+  if (newDl) lastDlSeen = curDl;
+  if (newFr) lastFrSeen = curFr;
   if ((lq < MLINK_AR_LQ_DOWN || margin < MLINK_AR_DOWN_DB) && pos + 1 < n)
   {
     goodCnt = 0;
@@ -957,7 +972,7 @@ static void mlinkAutoRate(uint32_t now)
       badCnt = 0;
       DBGLN("mlink power up before stepping down (rssi %d lq %u)", rssi, lq);
     }
-    else if (++badCnt >= 3)
+    else if ((lq < MLINK_AR_LQ_DOWN ? newFr : newDl) && ++badCnt >= 3)
       target = order[pos + 1];
   }
   else
@@ -966,7 +981,7 @@ static void mlinkAutoRate(uint32_t now)
     if (fastest >= 0 && (int32_t)(now - holdUntil) >= 0 && lq >= (early ? MLINK_AR_EARLY_LQ : MLINK_AR_LQ_UP))
     {
       // early: the since-connect evidence already covers MLINK_AR_EARLY_MIN frames, go now
-      if (early || ++goodCnt >= 20)
+      if (early || (newDl && ++goodCnt >= 20))
         target = order[fastest];
     }
     else
