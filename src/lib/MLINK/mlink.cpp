@@ -1,5 +1,15 @@
 #include "mlink.h"
 #include <cstdlib>
+#if defined(PLATFORM_ESP32)
+#include <esp_attr.h>
+#endif
+#ifndef MLINK_DRAM_ATTR
+#if defined(DRAM_ATTR)
+#define MLINK_DRAM_ATTR DRAM_ATTR
+#else
+#define MLINK_DRAM_ATTR
+#endif
+#endif
 #include "mlink_msgtable.h"
 
 // ---------------- helpers ----------------
@@ -17,7 +27,11 @@ uint16_t MlinkMav::crc(const uint8_t *d, uint16_t n, uint16_t c)
 bool MlinkMav::checkCrc(const uint8_t *f, uint16_t len, uint8_t crcExtra)
 {
     // v2 unsigned: crc over bytes 1..9+plen, then crcExtra
+    if (len < 12)
+        return false;
     uint8_t plen = f[1];
+    if (len < (uint16_t)(12 + plen))
+        return false;
     uint16_t c = crc(f + 1, 9 + plen);
     c = crc(&crcExtra, 1, c);
     return f[10 + plen] == (c & 0xFF) && f[11 + plen] == (c >> 8);
@@ -39,7 +53,7 @@ static int msgIndex(uint32_t msgid)
     return -1;
 }
 
-static const uint8_t PAIRS[][2] = {{1, 1}, {255, 190}, {255, 0}, {1, 0}, {255, 1}, {1, 68}, {255, 68}, {1, 154}, {1, 100}};
+static const uint8_t MLINK_DRAM_ATTR PAIRS[][2] = {{1, 1}, {255, 190}, {255, 0}, {1, 0}, {255, 1}, {1, 68}, {255, 68}, {1, 154}, {1, 100}};
 static const uint8_t NPAIRS = sizeof(PAIRS) / 2;
 
 static uint32_t fnv(uint32_t h, const uint8_t *d, uint16_t n)
@@ -124,8 +138,11 @@ uint16_t mlinkRecordLen(const uint8_t *r, uint16_t avail)
     {
         if (avail < 3)
             return 0;
-        uint16_t l = 3 + (r[1] | (r[2] << 8));
-        return avail >= l ? l : 0;
+        uint32_t pl = (uint32_t)r[1] | ((uint32_t)r[2] << 8);
+        if (pl > 280)
+            return 0;
+        uint32_t l = 3u + pl;
+        return avail >= l ? (uint16_t)l : 0;
     }
     if (r[0] == MLINK_REC_CRSF)
     {
@@ -168,8 +185,18 @@ uint16_t MlinkEgress::decode(const uint8_t *r, uint16_t avail, uint8_t *f, uint1
         return 0;
     if (r[0] == 0xFE)
     {
+        if (rl < 3)
+        {
+            flen = 0;
+            return rl;
+        }
         flen = rl - 3;
         memcpy(f, r + 3, flen);
+        return rl;
+    }
+    if (r[0] == MLINK_REC_CRSF || (r[0] != 0xFF && r[0] >= MLINK_MSG_COUNT))
+    {
+        flen = 0;
         return rl;
     }
     uint16_t p = 0;
@@ -324,19 +351,23 @@ uint16_t MlinkRelTx::fillDup(uint8_t *out, uint16_t max, uint32_t stamp, MlinkSt
 
 void MlinkRelTx::onAck(uint8_t cum, uint16_t bitmap, uint32_t covered)
 {
+    const bool cumHeld = (bitmap & 0x8000u) != 0;
+    const uint16_t sack = bitmap & 0x7FFFu;
     for (Seg &s : win)
     {
         if (!s.used)
             continue;
         uint8_t behind = (uint8_t)(cum - s.seq) % MLINK_SEQ_MOD;
         uint8_t ahead = (uint8_t)(s.seq - cum) % MLINK_SEQ_MOD;
-        bool acked = (behind >= 1 && behind <= MLINK_WINDOW) || (ahead >= 1 && ahead <= 16 && (bitmap >> (ahead - 1)) & 1);
+        bool acked = (behind >= 1 && behind <= MLINK_WINDOW) || (ahead >= 1 && ahead <= 15 && (sack >> (ahead - 1)) & 1);
         if (acked)
         {
             s.used = false;
             inflightBytes -= s.len;
         }
-        else if (ahead <= 16 && s.stamp <= covered)
+        else if (ahead == 0 && cumHeld)
+            continue; // receiver already holds cum in ro[next] (egress full); keep slot pinned without retransmitting
+        else if (ahead <= 15 && s.stamp <= covered)
             s.retx = true; // the peer had the chance to see it and did not
     }
 }
@@ -384,6 +415,10 @@ void MlinkRelRx::reset()
 
 void MlinkEndpoint::onPeerSession(uint8_t s, uint8_t echo, bool peerAcked)
 {
+    // Ignore stale echoes of our own session from before a same-session (1/255) reboot: a peer cannot validly
+    // echo mySess before we have sent it, nor via SESS_ECHO before we have learned its session.
+    if (mySess && echo == mySess && (!sessSent || (!peerSess && peerAcked)))
+        return;
     // A restarted peer picks a new random session, but 1 in 255 times the same one: then the tell is that it no
     // longer echoes ours, after having done so.
     const bool sameSessRestart = s == peerSess && peerKnewUs && echo == 0;
@@ -430,18 +465,17 @@ void MlinkRelRx::drain(MlinkStats &st)
 
 void MlinkRelRx::ack(uint8_t &cum, uint16_t &bitmap) const
 {
-    uint8_t c = next;
-    while (ro[c % MLINK_WINDOW].have && (uint8_t)(c - next) % MLINK_SEQ_MOD < MLINK_WINDOW)
-        c = (c + 1) % MLINK_SEQ_MOD;
-    bitmap = 0;
-    for (uint8_t i = 0; i < 16; i++)
+    // Stop cum at next when ro[next] is held (output ring full): advancing past held slots lets the sender slide
+    // past next + MLINK_WINDOW and trigger a retransmit/duplicate storm. Bit 15 (unused for WINDOW <= 16) tells the
+    // sender cum is already held so it pins the window without retransmitting it.
+    cum = next;
+    bitmap = ro[next % MLINK_WINDOW].have ? 0x8000u : 0u;
+    for (uint8_t i = 0; i < MLINK_WINDOW - 1; i++)
     {
-        uint8_t sq = (c + 1 + i) % MLINK_SEQ_MOD;
-        uint8_t ahead = (uint8_t)(sq - next) % MLINK_SEQ_MOD;
-        if (ahead < MLINK_WINDOW && ro[sq % MLINK_WINDOW].have)
+        uint8_t sq = (cum + 1 + i) % MLINK_SEQ_MOD;
+        if (ro[sq % MLINK_WINDOW].have)
             bitmap |= 1u << i;
     }
-    cum = c;
 }
 
 // ---------------- streams ----------------
@@ -705,8 +739,10 @@ uint16_t MlinkStreamRx::onChunk(const uint8_t *c, uint16_t avail, uint8_t *recOu
     }
     if (!isDelta)
     {
+        if (c[2] == 0xFE || c[2] == MLINK_REC_CRSF)
+            return 0;
         uint16_t rl = mlinkRecordLen(c + 2, avail - 2);
-        if (!rl)
+        if (!rl || rl > 300)
             return 0;
         memcpy(recOut, c + 2, rl);
         recLen = rl;
@@ -789,9 +825,15 @@ void MlinkEndpoint::ingress(const uint8_t *d, uint32_t n, uint32_t now)
         uint32_t key;
         st.framesIn++;
 #if MLINK_LOCAL_CMDS
-        // bench: COMMAND_LONG 31010..31013 to component 68 (rate pin, injected loss, burst source, multi-radio)
-        if (f[0] == 0xFD && f[7] == 76 && f[8] == 0 && f[9] == 0 && f[1] >= 32 && f[10 + 31] == 68)
+        // bench: COMMAND_LONG 31010..31014 to component 68 (rate pin, injected loss, burst source, multi-radio, path)
+        if (ground && f[0] == 0xFD && !(f[2] & 0x01) && f[7] == 76 && f[8] == 0 && f[9] == 0 && f[1] >= 32 && f[10 + 31] == 68)
         {
+            const int ci = msgIndex(76);
+            if (ci < 0 || !MlinkMav::checkCrc(f, len, MLINK_MSGS[ci].crcExtra))
+            {
+                st.framesBad++;
+                return;
+            }
             const uint16_t cmd = f[10 + 28] | (f[10 + 29] << 8);
             if (cmd == 31010 || cmd == 31011 || cmd == 31012 || cmd == 31013 || cmd == 31014)
             {
@@ -879,6 +921,20 @@ uint16_t MlinkEndpoint::buildPacket(uint8_t *pkt, uint16_t maxLen, uint32_t now,
     uint8_t *b = pkt + h;
     if (slot)
     {
+        // Never emit reliable segments in slot B while a session handshake is incomplete; if a caller sends B
+        // anyway, carry SESS so a surviving peer resets before processing B's header ACK (fixes cross-session splice).
+        if (mySess && (!sessAcked || sessGated()))
+        {
+            if (body >= 3u)
+            {
+                b[w++] = MLINK_CHUNK_SESS;
+                b[w++] = mySess;
+                b[w++] = peerSess;
+                sessSent = true;
+            }
+            st.pktTx++;
+            return h + w + 2;
+        }
         // B: retransmissions, then new reliable segments (no streams: their delta bases need A's ack bit)
         relTx.maxSeg = pol.segMax ? (pol.segMax > 4 ? pol.segMax - 2 : 2) : MLINK_SEG_MAX;
         if (relTx.maxSeg > MLINK_SEG_MAX)
@@ -901,6 +957,8 @@ uint16_t MlinkEndpoint::buildPacket(uint8_t *pkt, uint16_t maxLen, uint32_t now,
         b[w++] = sessAcked ? MLINK_CHUNK_SESS_ECHO : MLINK_CHUNK_SESS;
         b[w++] = mySess;
         b[w++] = peerSess;
+        if (!sessAcked)
+            sessSent = true;
         if (sessReply)
             sessReply--;
     }
@@ -1023,6 +1081,8 @@ void MlinkEndpoint::deliverRel()
 void MlinkEndpoint::onPacket(const uint8_t *pkt, uint16_t len, uint32_t now, uint8_t slot)
 {
     (void)now;
+    if (len < (uint16_t)(peerExtHdr + 6))
+        return;
     uint16_t h = peerExtHdr;
     if (!ground)
         lastGrant = pkt[h++];
@@ -1061,6 +1121,8 @@ void MlinkEndpoint::onPacket(const uint8_t *pkt, uint16_t len, uint32_t now, uin
             break;
         if (c == MLINK_CHUNK_CTRL)
         {
+            if (i + 1 >= end)
+                break;
             uint8_t cl = pkt[i + 1];
             if (i + 2 + cl > end || cl > sizeof(ctrlIn))
                 break;
@@ -1080,6 +1142,8 @@ void MlinkEndpoint::onPacket(const uint8_t *pkt, uint16_t len, uint32_t now, uin
         }
         if (kind == MLINK_CHUNK_SEG || kind == MLINK_CHUNK_SEG_LO)
         {
+            if (i + 1 >= end)
+                break;
             uint8_t sl = pkt[i + 1];
             if (i + 2 + sl > end)
                 break;

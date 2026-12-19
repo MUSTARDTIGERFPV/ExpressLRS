@@ -140,6 +140,7 @@ class MlinkDynRing
 {
 public:
     void init(uint8_t *mem, uint16_t capacity) { buf = mem; N = mem ? capacity : 0; head = count = 0; }
+    uint8_t *release() { uint8_t *p = buf; buf = nullptr; N = head = count = 0; return p; }
     uint16_t capacity() const { return N; }
     uint16_t size() const { return count; }
     uint16_t free() const { return N - count; }
@@ -217,6 +218,11 @@ private:
 class MlinkRelTx
 {
 public:
+    static_assert(MLINK_WINDOW <= 16, "SACK bitmap bit 15 is reserved for the cum-held flag");
+    MlinkRelTx() = default;
+    MlinkRelTx(const MlinkRelTx &) = delete;
+    MlinkRelTx &operator=(const MlinkRelTx &) = delete;
+    ~MlinkRelTx() { free(qLo.release()); }
     bool push(const uint8_t *rec, uint16_t n, bool bulk) { return bulk ? qLo.push(rec, n) : q.push(rec, n); }
     // allocate the bulk lane: the largest of MLINK_REL_TX_BUF_LO, 48K, 40K, 32K, 16K, 4K the heap gives; returns it
     uint16_t allocBulk();
@@ -398,6 +404,8 @@ public:
     {
         uint16_t r = egress.peek(d, n);
         egress.drop(r);
+        if (r && pol.drainHeld)
+            deliverRel();
         return r;
     }
     // air side. Packet = [extHdr bytes owned by the caller (RC / link stats)] [MLINK header 4 B] [chunks] [CRC16 2 B, caller].
@@ -410,6 +418,7 @@ public:
     void onPacket(const uint8_t *pkt, uint16_t len, uint32_t nowMs, uint8_t slot = 0);
     uint32_t backlogBytes() const { return relTx.backlog() + streams.pendingBytes(); }
     uint32_t relBacklog() const { return relTx.backlog(); }
+    uint16_t streamBacklog() const { return streams.pendingBytes(); }
     uint32_t peerBacklog = 0; // from the last downlink header (ground only)
     uint8_t lastGrant = 0;    // grant from the last uplink (air only)
     bool peerGotLast = false; // the last received packet said the peer got our previous one
@@ -451,7 +460,7 @@ public:
     // echoes it back. A peer whose session changes has restarted: its reliable lane starts again at seq 0 and it
     // holds no stream bases, so ours are reset to match (without this, a TX reboot with the RX still up left the
     // reliable lane dead: every new segment looked like an old duplicate). 0 = never set (host tools): no announcing.
-    void setSession(uint8_t s) { mySess = s; sessAcked = (s == 0); }
+    void setSession(uint8_t s) { mySess = s; sessAcked = (s == 0); sessSent = false; }
     uint32_t sessResets = 0;
     // CRSF frames for the radios themselves (RX parameters, device info, MSP commands): queued on the reliable
     // lane's priority side; received ones wait in crsfIn as [len][frame] until the glue takes them
@@ -462,6 +471,7 @@ public:
     uint8_t sessChunkLen() const { return (mySess && (!sessAcked || sessReply)) ? 3 : 0; }
     uint8_t sessPeer() const { return peerSess; }
     bool sessIsAcked() const { return sessAcked; }
+    bool sessPending() const { return mySess && (!sessAcked || !peerSess); }
     uint8_t lastTxbuf = 100;
 
 private:
@@ -477,6 +487,7 @@ private:
     bool rxSinceTx = false;
     uint8_t mySess = 0, peerSess = 0, sessReply = 0;
     bool sessAcked = true;
+    bool sessSent = false;   // true once we have transmitted at least one SESS chunk for mySess
     bool peerKnewUs = false; // the peer echoed our session at least once (an echo of 0 after that = it restarted)
     // sessions in use but the peer's still unknown: its segments and acks may belong to a session that is gone
     bool sessGated() const { return mySess && !peerSess; }

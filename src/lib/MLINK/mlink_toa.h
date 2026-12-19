@@ -19,12 +19,6 @@ enum class MlinkChip : uint8_t { SX127x, SX126x, LR11xx, SX128x, LR20xx };
 
 static inline int32_t mlinkCeilDivI(int32_t a, int32_t b) { return a <= 0 ? 0 : (a + b - 1) / b; }
 
-// long-interleaver payload symbols (excluding preamble), SX128x (bench-fitted, as verified on SX1280)
-static inline int32_t mlinkLiSymbolsSx128x(int32_t sf, int32_t pl, int32_t d, bool explicitHeader, bool crc)
-{
-    return mlinkCeilDivI(8 * pl * d + (sf >= 7 ? 64 : 0) + (explicitHeader ? 20 * d : 0) + (crc ? 16 * d : 0), 4 * sf);
-}
-
 // long-interleaver payload symbols (excluding preamble), LR11xx / LR20xx, per SWDR001 (no LDRO)
 static inline int32_t mlinkLiSymbolsLr(int32_t sf, int32_t pl, int32_t d, bool explicitHeader, bool crc)
 {
@@ -44,6 +38,12 @@ static inline int32_t mlinkLiSymbolsLr(int32_t sf, int32_t pl, int32_t d, bool e
     if (bits < 0)
         bits = 0;
     return mlinkCeilDivI(bits * d + 32 * sf, 4 * sf);
+}
+
+// SX128x uses the same Semtech SWDR001 LI symbol count (the old bench-fitted formula ran 1-2 symbols short at SF6/SF8)
+static inline int32_t mlinkLiSymbolsSx128x(int32_t sf, int32_t pl, int32_t d, bool explicitHeader, bool crc)
+{
+    return mlinkLiSymbolsLr(sf, pl, d, explicitHeader, crc);
 }
 
 struct MlinkLora
