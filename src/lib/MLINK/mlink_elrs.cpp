@@ -478,6 +478,9 @@ void MLINK_IRAM MlinkCancelSwitch()
 
 static volatile bool txLastSync = false; // the last uplink was no MLINK packet (a SYNC, or none at all)
 static volatile bool peerNeedFullGrant = false; // RX holds an unacked segment larger than gBusy (downlink bit 3)
+static volatile bool peerCap1625 = false;       // RX advertises 1625 kHz LoRa support (downlink bit 2; SX1280 only)
+bool MLINK_IRAM MlinkPeerSupports1625() { return peerCap1625; }
+void MlinkResetPeerCaps() { peerCap1625 = false; peerNeedFullGrant = false; }
 bool MLINK_IRAM MlinkLastUplinkNotMlink() { return txLastSync; }
 
 void MLINK_IRAM MlinkTxSkipped()
@@ -942,7 +945,12 @@ uint8_t ICACHE_RAM_ATTR MlinkBuildDownlink(uint8_t *pkt, const uint8_t *linkStat
     const bool plain = pcrPlainNext();
     pcrLastPlain = plain;
     const bool needFull = mlinkEp->maxInflightChunkLen() > (uint16_t)(cur->gBusy > 11 ? cur->gBusy - 11 : 0);
-    pkt[0] = PACKET_TYPE_LINKSTATS | 0x80 | (plain ? 0x40 : 0) | (needFull ? 0x08 : 0); // bit 7 MLINK, bit 6 plain, bit 3 full-grant req
+#if defined(RADIO_SX128X)
+    const uint8_t capBits = 0x04; // bit 2: 1625 kHz LoRa capable (SX1280)
+#else
+    const uint8_t capBits = 0;
+#endif
+    pkt[0] = PACKET_TYPE_LINKSTATS | 0x80 | (plain ? 0x40 : 0) | (needFull ? 0x08 : 0) | capBits; // bit 7 MLINK, 6 plain, 3 full-grant, 2 1625k
 #if defined(BENCH_STATS)
     // bench tag, bit 5: this downlink uses the default slot (the RX missed the grant announcement)
     if (rxGrantDef)
@@ -1026,7 +1034,10 @@ void ICACHE_RAM_ATTR MlinkOnPacket(const uint8_t *pkt, uint8_t len)
     if (!slot)
     {
         if (mlinkEp->isGround())
+        {
             peerNeedFullGrant = (pkt[0] & 0x08) != 0;
+            peerCap1625 = (pkt[0] & 0x04) != 0;
+        }
         // a downlink after our SYNC (or after an uplink LBT kept off the air): its ack bit is not about our last
         // MLINK packet, which the previous downlink already answered. Counting it again was a phantom loss.
         if (!(mlinkEp->isGround() && txLastSync))

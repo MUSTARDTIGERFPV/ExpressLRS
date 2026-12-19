@@ -208,6 +208,33 @@ int main()
     gnd.ingress(f, fl, 10);
     CHECK(gnd.localRateCmd == 11, "L7 valid local cmd accepted on ground side");
 
+    // Imp3/4: maxInflightChunkLen tracks largest unacked segment and drops to 0 on ACK; ground bulk cap <= 16 KB
+    resetEp(gnd, true, 0);
+    resetEp(air, false, 0);
+    gnd.pol.segMax = 50;
+    air.pol.segMax = 50;
+    makeStatustext(f, fl, "OVERSIZE_SEGMENT_ACROSS_STEP_DOWN_TEST");
+    gnd.ingress(f, fl, 10);
+    gnd.ingress(f, fl, 10);
+    la = gnd.buildPacket(pa, 120, 10, 120, 0);
+    CHECK(gnd.maxInflightChunkLen() >= 30 && gnd.maxInflightChunkLen() <= 50,
+          "Imp3 maxInflightChunkLen reports largest unacked segment chunk");
+    // Drop to smaller segMax and verify existing segment still transmits when given full-frame room
+    gnd.pol.segMax = 28;
+    uint16_t laSmall = gnd.buildPacket(pb, 40, 30, 40, 0); (void)laSmall; // too small for unacked chunk
+    air.onPacket(pa, la, 30, 0); // now deliver original
+    ld = air.buildPacket(pb, 120, 30, 0, 0);
+    gnd.onPacket(pb, ld, 30, 0);
+    // Drain any remaining smaller segment
+    for (int i = 0; i < 4 && gnd.relBacklog(); i++)
+    {
+        la = gnd.buildPacket(pa, 120, 50 + i * 20, 120, 0);
+        air.onPacket(pa, la, 50 + i * 20, 0);
+        ld = air.buildPacket(pb, 120, 50 + i * 20, 0, 0);
+        gnd.onPacket(pb, ld, 50 + i * 20, 0);
+    }
+    CHECK(gnd.maxInflightChunkLen() == 0, "Imp3 maxInflightChunkLen clears to 0 after ACK");
+
     printf("TOTAL_FAIL=%d\n", fails);
     return fails ? 1 : 0;
 }

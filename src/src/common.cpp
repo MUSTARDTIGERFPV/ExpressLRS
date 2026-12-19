@@ -17,12 +17,16 @@
 #define MLINK_GRACE_MS 4000 // DisconnectTimeoutMs: the RX keeps hopping this long after the last packet (fades, shadowed turns)
 #endif
 // MLINK rung sensitivities, shared by every 2.4 GHz chip: ~3 dB above the mlsim model (as ELRS's own figures relate
-// to it); auto-rate margins are against these. Measured on SX1280 only (LR1121/LR2021: see mavlink-lab/LR-PORT-BENCH.md).
+// to it); auto-rate margins are against these. All-812.5 kHz ladder (SF5..SF9) keeps symbol times matching the old
+// 406 kHz rungs while packing more bits/symbol and doubling CFO tolerance. Preamble stays 12 across all rungs.
+#define MLINK_RFPERF_M12(i) \
+   ,{(i),     -104, 11000, MLINK_GRACE_MS, 2500,  6, 5000, SNR_SCALE( 5), SNR_SCALE(10.5)}
 #define MLINK_RFPERF_ROWS(i) \
    ,{(i) + 0, -107, 17418, MLINK_GRACE_MS, 2500,  6, 5000, SNR_SCALE( 4), SNR_SCALE(9.5)} \
-   ,{(i) + 1, -112, 44780, MLINK_GRACE_MS, 3000,  6, 5000, SNR_SCALE( 2), SNR_SCALE(8.5)} \
-   ,{(i) + 2, -114, 65000, MLINK_GRACE_MS, 4000, 10, 5000, SNR_SCALE( 0), SNR_SCALE(7.5)} \
-   ,{(i) + 3, -117, 65000, MLINK_GRACE_MS, 4500, 10, 5000, SNR_SCALE(-2), SNR_SCALE(6.5)}
+   ,{(i) + 1, -110, 32000, MLINK_GRACE_MS, 2800,  6, 5000, SNR_SCALE( 3), SNR_SCALE(9.0)} \
+   ,{(i) + 2, -112, 44780, MLINK_GRACE_MS, 3000,  6, 5000, SNR_SCALE( 2), SNR_SCALE(8.5)} \
+   ,{(i) + 3, -115, 65000, MLINK_GRACE_MS, 4000, 10, 5000, SNR_SCALE( 0), SNR_SCALE(7.5)} \
+   ,{(i) + 4, -117, 65000, MLINK_GRACE_MS, 4500, 10, 5000, SNR_SCALE(-2), SNR_SCALE(6.5)}
 #endif
 #include "OTA.h"
 
@@ -69,10 +73,12 @@ expresslrs_mod_settings_s ExpressLRS_AirRateConfig[RATE_MAX] = {
     // PayloadLength = max explicit-header length. The TLM ratio field is ignored by the frame-mode paths.
    // hop every frame: a disconnected RX waits on the sync channel, which the TX visits once per pass over all channels,
    // so acquisition time = channels x hop interval x frame (M20: 1.6 s instead of 6.4 s)
-   ,{10, RadioBandMod::Combined::LORA_2G4, RATE_MLINK_2G4_M20,   SX1280_LORA_BW_0800, SX1280_LORA_SF5, MLINK_CR(MLINK_CR_FAST), 12, TLM_RATIO_1_2, 1,  20000, RXBuffSize, 1}
-   ,{11, RadioBandMod::Combined::LORA_2G4, RATE_MLINK_2G4_M60,   SX1280_LORA_BW_0400, SX1280_LORA_SF6, MLINK_CR(MLINK_CR_SLOW), 12, TLM_RATIO_1_2, 1,  60000, RXBuffSize, 1}
-   ,{12, RadioBandMod::Combined::LORA_2G4, RATE_MLINK_2G4_M100,  SX1280_LORA_BW_0400, SX1280_LORA_SF7, MLINK_CR(MLINK_CR_SLOW), 12, TLM_RATIO_1_2, 1, 100000, RXBuffSize, 1}
-   ,{13, RadioBandMod::Combined::LORA_2G4, RATE_MLINK_2G4_M150,  SX1280_LORA_BW_0400, SX1280_LORA_SF8, MLINK_CR(MLINK_CR_SLOW), 12, TLM_RATIO_1_2, 1, 150000, RXBuffSize, 1}
+   ,{10, RadioBandMod::Combined::LORA_2G4, RATE_MLINK_2G4_M12,   SX1280_LORA_BW_1600, SX1280_LORA_SF5, MLINK_CR(MLINK_CR_FAST), 12, TLM_RATIO_1_2, 1,  12000, RXBuffSize, 1}
+   ,{11, RadioBandMod::Combined::LORA_2G4, RATE_MLINK_2G4_M20,   SX1280_LORA_BW_0800, SX1280_LORA_SF5, MLINK_CR(MLINK_CR_FAST), 12, TLM_RATIO_1_2, 1,  20000, RXBuffSize, 1}
+   ,{12, RadioBandMod::Combined::LORA_2G4, RATE_MLINK_2G4_M36,   SX1280_LORA_BW_0800, SX1280_LORA_SF6, MLINK_CR(MLINK_CR_SLOW), 12, TLM_RATIO_1_2, 1,  36000, RXBuffSize, 1}
+   ,{13, RadioBandMod::Combined::LORA_2G4, RATE_MLINK_2G4_M60,   SX1280_LORA_BW_0800, SX1280_LORA_SF7, MLINK_CR(MLINK_CR_SLOW), 12, TLM_RATIO_1_2, 1,  60000, RXBuffSize, 1}
+   ,{14, RadioBandMod::Combined::LORA_2G4, RATE_MLINK_2G4_M100,  SX1280_LORA_BW_0800, SX1280_LORA_SF8, MLINK_CR(MLINK_CR_SLOW), 12, TLM_RATIO_1_2, 1, 100000, RXBuffSize, 1}
+   ,{15, RadioBandMod::Combined::LORA_2G4, RATE_MLINK_2G4_M150,  SX1280_LORA_BW_0800, SX1280_LORA_SF9, MLINK_CR(MLINK_CR_SLOW), 12, TLM_RATIO_1_2, 1, 150000, RXBuffSize, 1}
 #endif
 };
 
@@ -88,12 +94,13 @@ expresslrs_rf_pref_params_s ExpressLRS_AirRateRFperf[RATE_MAX] = {
     {8, -112,  7605, 3500, 2500, 11, 5000, SNR_SCALE( 0), SNR_SCALE(8.5)},
     {9, -115, 10798, 4000, 2500,  0, 5000, SNR_SCALE(-1), SNR_SCALE(6.5)}
 #if defined(MLINK)
-    MLINK_RFPERF_ROWS(10)
+    MLINK_RFPERF_M12(10)
+    MLINK_RFPERF_ROWS(11)
 #endif
 };
 
 #if defined(MLINK)
-static_assert(SX1280_LORA_CR_4_6 == 0x02 && SX1280_LORA_CR_4_7 == 0x03 && SX1280_LORA_CR_LI_4_8 == 0x07, "MLINK CR codes");
+static_assert(SX1280_LORA_CR_4_5 == 0x01 && SX1280_LORA_CR_4_6 == 0x02 && SX1280_LORA_CR_4_7 == 0x03 && SX1280_LORA_CR_LI_4_8 == 0x07, "MLINK CR codes");
 
 MlinkLoraParams ICACHE_RAM_ATTR mlinkLoraParams(const expresslrs_mod_settings_s *m)
 {
@@ -135,9 +142,10 @@ expresslrs_mod_settings_s ExpressLRS_AirRateConfig[RATE_MAX] = {
 #if defined(MLINK)
     // MLINK ladder, same air format as the SX1280 rows 10-13 (see there). 2.4 GHz only: the second set repeats the first.
    ,{20, RadioBandMod::Combined::LORA_2G4,  RATE_MLINK_2G4_M20,       LR11XX_RADIO_LORA_BW_800,       LR11XX_RADIO_LORA_SF5,       MLINK_CR(MLINK_CR_FAST),     12, LR11XX_RADIO_LORA_BW_800,       LR11XX_RADIO_LORA_SF5,       MLINK_CR(MLINK_CR_FAST),     12, TLM_RATIO_1_2,   1,  20000, RXBuffSize, 1}
-   ,{21, RadioBandMod::Combined::LORA_2G4,  RATE_MLINK_2G4_M60,       LR11XX_RADIO_LORA_BW_400,       LR11XX_RADIO_LORA_SF6,       MLINK_CR(MLINK_CR_SLOW),     12, LR11XX_RADIO_LORA_BW_400,       LR11XX_RADIO_LORA_SF6,       MLINK_CR(MLINK_CR_SLOW),     12, TLM_RATIO_1_2,   1,  60000, RXBuffSize, 1}
-   ,{22, RadioBandMod::Combined::LORA_2G4,  RATE_MLINK_2G4_M100,      LR11XX_RADIO_LORA_BW_400,       LR11XX_RADIO_LORA_SF7,       MLINK_CR(MLINK_CR_SLOW),     12, LR11XX_RADIO_LORA_BW_400,       LR11XX_RADIO_LORA_SF7,       MLINK_CR(MLINK_CR_SLOW),     12, TLM_RATIO_1_2,   1, 100000, RXBuffSize, 1}
-   ,{23, RadioBandMod::Combined::LORA_2G4,  RATE_MLINK_2G4_M150,      LR11XX_RADIO_LORA_BW_400,       LR11XX_RADIO_LORA_SF8,       MLINK_CR(MLINK_CR_SLOW),     12, LR11XX_RADIO_LORA_BW_400,       LR11XX_RADIO_LORA_SF8,       MLINK_CR(MLINK_CR_SLOW),     12, TLM_RATIO_1_2,   1, 150000, RXBuffSize, 1}
+   ,{21, RadioBandMod::Combined::LORA_2G4,  RATE_MLINK_2G4_M36,       LR11XX_RADIO_LORA_BW_800,       LR11XX_RADIO_LORA_SF6,       MLINK_CR(MLINK_CR_SLOW),     12, LR11XX_RADIO_LORA_BW_800,       LR11XX_RADIO_LORA_SF6,       MLINK_CR(MLINK_CR_SLOW),     12, TLM_RATIO_1_2,   1,  36000, RXBuffSize, 1}
+   ,{22, RadioBandMod::Combined::LORA_2G4,  RATE_MLINK_2G4_M60,       LR11XX_RADIO_LORA_BW_800,       LR11XX_RADIO_LORA_SF7,       MLINK_CR(MLINK_CR_SLOW),     12, LR11XX_RADIO_LORA_BW_800,       LR11XX_RADIO_LORA_SF7,       MLINK_CR(MLINK_CR_SLOW),     12, TLM_RATIO_1_2,   1,  60000, RXBuffSize, 1}
+   ,{23, RadioBandMod::Combined::LORA_2G4,  RATE_MLINK_2G4_M100,      LR11XX_RADIO_LORA_BW_800,       LR11XX_RADIO_LORA_SF8,       MLINK_CR(MLINK_CR_SLOW),     12, LR11XX_RADIO_LORA_BW_800,       LR11XX_RADIO_LORA_SF8,       MLINK_CR(MLINK_CR_SLOW),     12, TLM_RATIO_1_2,   1, 100000, RXBuffSize, 1}
+   ,{24, RadioBandMod::Combined::LORA_2G4,  RATE_MLINK_2G4_M150,      LR11XX_RADIO_LORA_BW_800,       LR11XX_RADIO_LORA_SF9,       MLINK_CR(MLINK_CR_SLOW),     12, LR11XX_RADIO_LORA_BW_800,       LR11XX_RADIO_LORA_SF9,       MLINK_CR(MLINK_CR_SLOW),     12, TLM_RATIO_1_2,   1, 150000, RXBuffSize, 1}
 #endif
 };
 
@@ -168,7 +176,7 @@ expresslrs_rf_pref_params_s ExpressLRS_AirRateRFperf[RATE_MAX] = {
 };
 
 #if defined(MLINK)
-static_assert(LR11XX_RADIO_LORA_CR_4_6 == 0x02 && LR11XX_RADIO_LORA_CR_4_7 == 0x03 && LR11XX_RADIO_LORA_CR_LI_4_8 == 0x07, "MLINK CR codes");
+static_assert(LR11XX_RADIO_LORA_CR_4_5 == 0x01 && LR11XX_RADIO_LORA_CR_4_6 == 0x02 && LR11XX_RADIO_LORA_CR_4_7 == 0x03 && LR11XX_RADIO_LORA_CR_LI_4_8 == 0x07, "MLINK CR codes");
 
 MlinkLoraParams ICACHE_RAM_ATTR mlinkLoraParams(const expresslrs_mod_settings_s *m)
 {
@@ -214,9 +222,10 @@ expresslrs_mod_settings_s ExpressLRS_AirRateConfig[RATE_MAX] = {
 #if defined(MLINK)
     // MLINK ladder, same air format as the SX1280 rows 10-13 (see there). 2.4 GHz only: the second set repeats the first.
    ,{24, RadioBandMod::Combined::LORA_2G4,  RATE_MLINK_2G4_M20,       LR2021_RADIO_LORA_BW_800,       LR2021_RADIO_LORA_SF5,       MLINK_CR(MLINK_CR_FAST),     12, LR2021_RADIO_LORA_BW_800,       LR2021_RADIO_LORA_SF5,       MLINK_CR(MLINK_CR_FAST),     12, TLM_RATIO_1_2,   1,  20000, RXBuffSize, 1}
-   ,{25, RadioBandMod::Combined::LORA_2G4,  RATE_MLINK_2G4_M60,       LR2021_RADIO_LORA_BW_400,       LR2021_RADIO_LORA_SF6,       MLINK_CR(MLINK_CR_SLOW),     12, LR2021_RADIO_LORA_BW_400,       LR2021_RADIO_LORA_SF6,       MLINK_CR(MLINK_CR_SLOW),     12, TLM_RATIO_1_2,   1,  60000, RXBuffSize, 1}
-   ,{26, RadioBandMod::Combined::LORA_2G4,  RATE_MLINK_2G4_M100,      LR2021_RADIO_LORA_BW_400,       LR2021_RADIO_LORA_SF7,       MLINK_CR(MLINK_CR_SLOW),     12, LR2021_RADIO_LORA_BW_400,       LR2021_RADIO_LORA_SF7,       MLINK_CR(MLINK_CR_SLOW),     12, TLM_RATIO_1_2,   1, 100000, RXBuffSize, 1}
-   ,{27, RadioBandMod::Combined::LORA_2G4,  RATE_MLINK_2G4_M150,      LR2021_RADIO_LORA_BW_400,       LR2021_RADIO_LORA_SF8,       MLINK_CR(MLINK_CR_SLOW),     12, LR2021_RADIO_LORA_BW_400,       LR2021_RADIO_LORA_SF8,       MLINK_CR(MLINK_CR_SLOW),     12, TLM_RATIO_1_2,   1, 150000, RXBuffSize, 1}
+   ,{25, RadioBandMod::Combined::LORA_2G4,  RATE_MLINK_2G4_M36,       LR2021_RADIO_LORA_BW_800,       LR2021_RADIO_LORA_SF6,       MLINK_CR(MLINK_CR_SLOW),     12, LR2021_RADIO_LORA_BW_800,       LR2021_RADIO_LORA_SF6,       MLINK_CR(MLINK_CR_SLOW),     12, TLM_RATIO_1_2,   1,  36000, RXBuffSize, 1}
+   ,{26, RadioBandMod::Combined::LORA_2G4,  RATE_MLINK_2G4_M60,       LR2021_RADIO_LORA_BW_800,       LR2021_RADIO_LORA_SF7,       MLINK_CR(MLINK_CR_SLOW),     12, LR2021_RADIO_LORA_BW_800,       LR2021_RADIO_LORA_SF7,       MLINK_CR(MLINK_CR_SLOW),     12, TLM_RATIO_1_2,   1,  60000, RXBuffSize, 1}
+   ,{27, RadioBandMod::Combined::LORA_2G4,  RATE_MLINK_2G4_M100,      LR2021_RADIO_LORA_BW_800,       LR2021_RADIO_LORA_SF8,       MLINK_CR(MLINK_CR_SLOW),     12, LR2021_RADIO_LORA_BW_800,       LR2021_RADIO_LORA_SF8,       MLINK_CR(MLINK_CR_SLOW),     12, TLM_RATIO_1_2,   1, 100000, RXBuffSize, 1}
+   ,{28, RadioBandMod::Combined::LORA_2G4,  RATE_MLINK_2G4_M150,      LR2021_RADIO_LORA_BW_800,       LR2021_RADIO_LORA_SF9,       MLINK_CR(MLINK_CR_SLOW),     12, LR2021_RADIO_LORA_BW_800,       LR2021_RADIO_LORA_SF9,       MLINK_CR(MLINK_CR_SLOW),     12, TLM_RATIO_1_2,   1, 150000, RXBuffSize, 1}
 #endif
 };
 
@@ -251,7 +260,7 @@ expresslrs_rf_pref_params_s ExpressLRS_AirRateRFperf[RATE_MAX] = {
 };
 
 #if defined(MLINK)
-static_assert(LR2021_RADIO_LORA_CR_4_6 == 0x02 && LR2021_RADIO_LORA_CR_4_7 == 0x03 && LR2021_RADIO_LORA_CR_LI_4_8 == 0x07, "MLINK CR codes");
+static_assert(LR2021_RADIO_LORA_CR_4_5 == 0x01 && LR2021_RADIO_LORA_CR_4_6 == 0x02 && LR2021_RADIO_LORA_CR_4_7 == 0x03 && LR2021_RADIO_LORA_CR_LI_4_8 == 0x07, "MLINK CR codes");
 
 MlinkLoraParams ICACHE_RAM_ATTR mlinkLoraParams(const expresslrs_mod_settings_s *m)
 {

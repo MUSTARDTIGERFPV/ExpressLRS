@@ -160,6 +160,19 @@ static bool ICACHE_RAM_ATTR inGeminiMode()
     return isDualRadio() && config.GetAntennaMode() == TX_RADIO_MODE_GEMINI;
 }
 #if defined(MLINK)
+static inline uint32_t ICACHE_RAM_ATTR mlinkFreqReg(uint32_t reg)
+{
+#if defined(RADIO_SX128X)
+  // At 1625 kHz BW, FHSS channel 0 (2400.4 MHz) extends 412 kHz below 2400.0 MHz; remap it to 2480.4 MHz
+  // (2480.4 + 0.8125 = 2481.21 MHz < 2483.5 MHz), keeping 80 distinct in-band channels.
+  constexpr uint32_t minReg = FREQ_HZ_TO_REG_VAL(2400800000);
+  constexpr uint32_t shiftReg = FREQ_HZ_TO_REG_VAL(2480400000) - FREQ_HZ_TO_REG_VAL(2400400000);
+  if (ExpressLRS_currAirRate_Modparams->bw == SX1280_LORA_BW_1600 && reg <= minReg)
+    return reg + shiftReg;
+#endif
+  return reg;
+}
+
 static uint8_t mlinkSlotsGot = 0; // multi-radio speed: packet slots (A/B) received this frame
 static volatile int16_t mlinkDnRssiQ = 0; // Q2 (4x dBm) 1/4 EWMA of best downlink RSSI; 0 = uninitialised
 #endif
@@ -804,6 +817,7 @@ static void mlinkAutoRate(uint32_t now)
   {
     connectedSince = 0;
     mlinkDnRssiQ = 0;
+    MlinkResetPeerCaps();
     // a switch announced into a link that then dropped never happened: the RX meets us on the rendezvous rung
     if (MlinkPendingSwitch() >= 0)
       MlinkCancelSwitch();
@@ -815,7 +829,8 @@ static void mlinkAutoRate(uint32_t now)
   if (pinned >= 0)
   {
     lastEval = now;
-    if (ExpressLRS_currAirRate_Modparams->index != pinned)
+    if (ExpressLRS_currAirRate_Modparams->index != pinned &&
+        (get_elrs_airRateConfig((uint8_t)pinned)->enum_rate != RATE_MLINK_2G4_M12 || MlinkPeerSupports1625()))
     {
       const uint8_t annFrames = mlinkAnnounceFrames(linkStats.uplink_Link_quality);
       if (MlinkTxScheduleSwitch((uint8_t)pinned, OtaNonce, annFrames))
@@ -831,7 +846,7 @@ static void mlinkAutoRate(uint32_t now)
   // the MLINK rates ordered fast (least sensitive) -> robust
   uint8_t order[RATE_MAX], n = 0;
   for (uint8_t i = 0; i < RATE_MAX; i++)
-    if (isMlinkRate(i))
+    if (isMlinkRate(i) && (get_elrs_airRateConfig(i)->enum_rate != RATE_MLINK_2G4_M12 || MlinkPeerSupports1625()))
     {
       uint8_t j = n++;
       while (j > 0 && get_elrs_RFperfParams(order[j - 1])->RXsensitivity < get_elrs_RFperfParams(i)->RXsensitivity)
@@ -1424,12 +1439,12 @@ void ICACHE_RAM_ATTR timerCallback()
       if (inGeminiMode() || FHSSuseDualBand)
       {
         // multi-radio: radio 1 on the primary frequency, radio 2 on the second one (the RX swaps its radios per hop)
-        const uint32_t f = FHSSgetNextFreq();
+        const uint32_t f = mlinkFreqReg(FHSSgetNextFreq());
         Radio.SetFrequencyReg(f, SX12XX_Radio_1, false);
-        Radio.SetFrequencyReg(FHSSgetGeminiFreq(), SX12XX_Radio_2, false);
+        Radio.SetFrequencyReg(mlinkFreqReg(FHSSgetGeminiFreq()), SX12XX_Radio_2, false);
       }
       else
-        Radio.SetFrequencyReg(FHSSgetNextFreq(), SX12XX_Radio_All, false);
+        Radio.SetFrequencyReg(mlinkFreqReg(FHSSgetNextFreq()), SX12XX_Radio_All, false);
       if (LbtIsEnabled)
       {
         // the CCA needs the radios listening on the new channel for the RSSI settle time (100..480 us by SF, the

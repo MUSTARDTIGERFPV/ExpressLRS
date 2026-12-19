@@ -476,6 +476,18 @@ static SX12XX_Radio_Number_t ICACHE_RAM_ATTR mlinkDownlinkRadio()
 
 #if defined(MLINK)
 static uint8_t mlinkSlotsGot = 0; // multi-radio speed: packet slots (A/B) received this frame
+
+static inline uint32_t ICACHE_RAM_ATTR mlinkFreqReg(uint32_t reg)
+{
+#if defined(RADIO_SX128X)
+    // Match TX: at 1625 kHz BW, remap channel 0 (2400.4 MHz) to 2480.4 MHz to stay inside 2400-2483.5 MHz.
+    constexpr uint32_t minReg = FREQ_HZ_TO_REG_VAL(2400800000);
+    constexpr uint32_t shiftReg = FREQ_HZ_TO_REG_VAL(2480400000) - FREQ_HZ_TO_REG_VAL(2400400000);
+    if (OtaIsMlink && ExpressLRS_currAirRate_Modparams->bw == SX1280_LORA_BW_1600 && reg <= minReg)
+        return reg + shiftReg;
+#endif
+    return reg;
+}
 #endif
 
 static void ICACHE_RAM_ATTR HandleFHSS()
@@ -502,20 +514,34 @@ static void ICACHE_RAM_ATTR HandleFHSS()
         if (((OtaNonce / ExpressLRS_currAirRate_Modparams->FHSShopInterval) % 2 == 0) || FHSSuseDualBand) // When in DualBand do not switch between radios.  The OTA modulation paramters and HighFreq/LowFreq Tx amps are set during Config.
 
         {
+#if defined(MLINK)
+            Radio.SetFrequencyReg(mlinkFreqReg(FHSSgetNextFreq()), SX12XX_Radio_1, false);
+            Radio.SetFrequencyReg(mlinkFreqReg(FHSSgetGeminiFreq()), SX12XX_Radio_2, false);
+#else
             Radio.SetFrequencyReg(FHSSgetNextFreq(), SX12XX_Radio_1, false);
             Radio.SetFrequencyReg(FHSSgetGeminiFreq(), SX12XX_Radio_2, false);
+#endif
         }
         else
         {
             // Write radio1 first. This optimises the SPI traffic order.
+#if defined(MLINK)
+            uint32_t freqRadio2 = mlinkFreqReg(FHSSgetNextFreq());
+            Radio.SetFrequencyReg(mlinkFreqReg(FHSSgetGeminiFreq()), SX12XX_Radio_1, false);
+#else
             uint32_t freqRadio2 = FHSSgetNextFreq();
             Radio.SetFrequencyReg(FHSSgetGeminiFreq(), SX12XX_Radio_1, false);
+#endif
             Radio.SetFrequencyReg(freqRadio2, SX12XX_Radio_2, false);
         }
     }
     else
     {
+#if defined(MLINK)
+        Radio.SetFrequencyReg(mlinkFreqReg(FHSSgetNextFreq()), SX12XX_Radio_All, false);
+#else
         Radio.SetFrequencyReg(FHSSgetNextFreq(), SX12XX_Radio_All, false);
+#endif
     }
 
 #if defined(RADIO_SX127X)

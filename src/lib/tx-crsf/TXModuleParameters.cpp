@@ -24,7 +24,11 @@
 // MLINK rungs are the highest rate indices on every 2.4 GHz chip (the list runs from the last index down). They are
 // never offered, the names just keep the list lined up with the indices.
 #if defined(MLINK)
-#define STR_LUA_MLINK "M150(-117dBm);M100(-114dBm);M60(-112dBm);M20(-107dBm);"
+#if defined(RADIO_SX128X)
+#define STR_LUA_MLINK "M150(-117dBm);M100(-115dBm);M60(-112dBm);M36(-110dBm);M20(-107dBm);M12(-104dBm);"
+#else
+#define STR_LUA_MLINK "M150(-117dBm);M100(-115dBm);M60(-112dBm);M36(-110dBm);M20(-107dBm);"
+#endif
 #else
 #define STR_LUA_MLINK ""
 #endif

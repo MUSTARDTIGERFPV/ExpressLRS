@@ -21,6 +21,8 @@ void MlinkMrRequest(uint8_t mode);         // TX: the user's multi-radio setting
 void MlinkMrSetPeerDual(bool peerDual);    // TX: the RX reports two radios
 uint8_t MlinkMrMode();                     // effective mode (Off unless both ends have two radios)
 uint8_t MlinkMrRequested();
+bool MlinkPeerSupports1625();              // TX: RX advertises 1625 kHz LoRa support (SX1280 only; false until heard)
+void MlinkResetPeerCaps();                 // TX: clear peer capability flags on disconnect
 struct MlinkMrStats { uint8_t mode, requested; uint32_t txB, rxB; };
 MlinkMrStats MlinkMrStatsGet();
 // air parameters of the current rate, for per-length time on air (PFD normalisation)

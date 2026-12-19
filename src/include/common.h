@@ -116,6 +116,8 @@ typedef enum : uint8_t
     RATE_MLINK_2G4_M60,
     RATE_MLINK_2G4_M100,
     RATE_MLINK_2G4_M150,
+    RATE_MLINK_2G4_M36,     // SF6/812.5k intermediate rung (all 2.4 GHz chips)
+    RATE_MLINK_2G4_M12,     // SF5/1625k high-speed top rung (SX1280 only, gated by RX capability bit)
 
     RATE_LORA_DUAL_100HZ_8CH = 100,
     RATE_LORA_DUAL_150HZ,
@@ -289,7 +291,7 @@ extern SX127xDriver Radio;
 
 #elif defined(RADIO_SX128X)
 #if defined(MLINK)
-#define RATE_MAX 14     // 2xFLRC + 2xDVDA + 4xLoRa + 2xFullRes + 4xMLINK
+#define RATE_MAX 16     // 2xFLRC + 2xDVDA + 4xLoRa + 2xFullRes + 6xMLINK (M12, M20, M36, M60, M100, M150)
 #else
 #define RATE_MAX 10     // 2xFLRC + 2xDVDA + 4xLoRa + 2xFullRes
 #endif
@@ -299,7 +301,7 @@ extern SX1280Driver Radio;
 
 #elif defined(RADIO_LR1121)
 #if defined(MLINK)
-#define RATE_MAX 24     // + 4xMLINK (2.4 GHz LoRa, rows 20-23)
+#define RATE_MAX 25     // + 5xMLINK (2.4 GHz LoRa 812.5 kHz, rows 20-24: M20..M150)
 #else
 #define RATE_MAX 20
 #endif
@@ -310,7 +312,7 @@ extern LR1121Driver Radio;
 
 #elif defined(RADIO_LR2021)
 #if defined(MLINK)
-#define RATE_MAX 28     // + 4xMLINK (2.4 GHz LoRa, rows 24-27)
+#define RATE_MAX 29     // + 5xMLINK (2.4 GHz LoRa 812.5 kHz, rows 24-28: M20..M150)
 #else
 #define RATE_MAX 24
 #endif
